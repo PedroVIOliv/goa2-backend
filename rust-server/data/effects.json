@@ -1,0 +1,7708 @@
+{
+ "effects": {
+  "a_complicated_profession": {
+   "class": "AComplicatedProfessionEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "after_place_marker",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "a_fistful_of_coins": {
+   "class": "AFistfulOfCoinsEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "a_game_of_chance": {
+   "class": "AGameOfChanceEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "aaaand_its_gone": {
+   "class": "AaaandItsGoneEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "abrupt_combustion": {
+   "class": "AbruptCombustionEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "abundance": {
+   "class": "AbundanceEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "accept_surrender": {
+   "class": "AcceptSurrenderEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "aegis_of_doom": {
+   "class": "AegisOfDoomEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "airborne_assault": {
+   "class": "AirborneAssaultEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "airborne_attack": {
+   "class": "AirborneAttackEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "all_aboard": {
+   "class": "AllAboardEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "alleyoop": {
+   "class": "AlleyoopEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "alternative_timelines": {
+   "class": "AlternativeTimelinesEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [],
+   "passive_configs": [],
+   "plays_two_cards": true,
+   "stat_auras": []
+  },
+  "an_illusion_of_choice": {
+   "class": "AnIllusionOfChoiceEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ancestral_boon": {
+   "class": "AncestralBoonEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ancestral_grace": {
+   "class": "AncestralGraceEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ancestral_totem": {
+   "class": "AncestralTotemEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "angry_roar": {
+   "class": "AngryRoarEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_get_active_effect_card_ids"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "angry_stampede": {
+   "class": "AngryStampedeEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "angry_strike": {
+   "class": "AngryStrikeEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "another_one": {
+   "class": "AnotherOneEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "apex_predator": {
+   "class": "ApexPredatorEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "arbalest": {
+   "class": "ArbalestEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "arcane_whirlpool": {
+   "class": "SwapEnemyMinionEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "army_of_darkness": {
+   "class": "ArmyOfDarknessEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "aspiring_duelist": {
+   "class": "AspiringDuelistEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "assault_jump": {
+   "class": "AssaultJumpEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "assert_dominance": {
+   "class": "AssertDominanceEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "avalanche": {
+   "class": "AvalancheEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "awaken": {
+   "class": "AwakenEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "back_to_back": {
+   "class": "BackToBackEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "back_to_the_future": {
+   "class": "BackToTheFutureEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "backstab": {
+   "class": "BackstabEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "backstab_with_a_ballista": {
+   "class": "BackstabWithABallistaEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "barrage": {
+   "class": "BarrageEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "battle_fury": {
+   "class": "BattleFuryEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Battle Fury: Perform the discarded card's primary action?",
+     "trigger": "after_card_discard",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "battle_ready": {
+   "class": "BattleReadyEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bear_trap": {
+   "class": "BearTrapEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bewitch": {
+   "class": "BewitchEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "big_sodding_gun": {
+   "class": "BigSoddingGunEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_stat_auras",
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "after_push",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": [
+    {
+     "action_type_only": "ATTACK",
+     "basic_only": true,
+     "count_filters": [],
+     "flat_bonus": 2,
+     "multiplier": 1,
+     "stat_type": "ATTACK"
+    },
+    {
+     "action_type_only": "ATTACK",
+     "basic_only": true,
+     "count_filters": [],
+     "flat_bonus": 2,
+     "multiplier": 1,
+     "stat_type": "RANGE"
+    }
+   ]
+  },
+  "blade_helix": {
+   "class": "BladeHelixEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blazing_skull": {
+   "class": "BlazingSkullEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blend_into_shadows": {
+   "class": "BlendIntoShadowsEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blink_strike": {
+   "class": "BlinkStrikeEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blizzard": {
+   "class": "BlizzardEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blood_frenzy": {
+   "class": "BloodFrenzyEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blood_fury": {
+   "class": "BloodFuryEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blood_pilgrimage": {
+   "class": "BloodPilgrimageEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blooming_nightmare": {
+   "class": "BloomingNightmareEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "blunt_force": {
+   "class": "BluntForceEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bold_thrust": {
+   "class": "BoldThrustEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bolster": {
+   "class": "BolsterEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bombardment": {
+   "class": "BombardmentEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "boulder_blitz": {
+   "class": "BoulderBlitzEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "boulder_rush": {
+   "class": "BoulderRushEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "boulderdozer": {
+   "class": "BoulderdozerEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bounce": {
+   "class": "BounceEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "braaaaaaaains": {
+   "class": "BraaaaaaaainsEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "braains": {
+   "class": "BraainsEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "brace_for_impact": {
+   "class": "BraceForImpactEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bring_the_relief": {
+   "class": "BringTheReliefEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "broadside": {
+   "class": "BroadsideEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "broom_for_improvement": {
+   "class": "BroomForImprovementEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "broomstick_beatdown": {
+   "class": "BroomstickBeatdownEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "brutal_jab": {
+   "class": "BrutalJabEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "brynn_high_ground": {
+   "class": "BrynnHighGroundEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bullet_hell": {
+   "class": "BulletHellEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bullet_time": {
+   "class": "BulletTimeEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Bullet Time: perform the basic card's primary action again?",
+     "trigger": "after_basic_action",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bullrush": {
+   "class": "BullrushEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bulwark": {
+   "class": "BulwarkEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "burning_skull": {
+   "class": "BurningSkullEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "bushido": {
+   "class": "BushidoEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "calculated_risk": {
+   "class": "CalculatedRiskEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "candy_trail": {
+   "class": "CandyTrailEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cantrip": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "carry_away": {
+   "class": "CarryAwayEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "center_of_mass": {
+   "class": "CenterOfMassEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "challenge_accepted": {
+   "class": "ChallengeAcceptedEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "chaos_bolt": {
+   "class": "ChaosBoltEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_blue_steps",
+    "_first_target_keys",
+    "_orange_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "chaos_gate": {
+   "class": "ChaosGateEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_blue_steps",
+    "_orange_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "charged_boomerang": {
+   "class": "ChargedBoomerangEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "charm": {
+   "class": "CharmEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "charmed_step": {
+   "class": "CharmedStepEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "chase": {
+   "class": "ChaseEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "chilling_howl": {
+   "class": "ChillingHowlEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "chosen_champion": {
+   "class": "ChosenChampionEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "claim_dominance": {
+   "class": "ClaimDominanceEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "claws_that_catch": {
+   "class": "ClawsThatCatchEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "clear_shot": {
+   "class": "ClearShotEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cleave": {
+   "class": "CleaveEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cloak_and_daggers": {
+   "class": "CloakAndDaggersEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Cloak and Daggers: Repeat the basic action?",
+     "trigger": "after_basic_action",
+     "uses_per_turn": 1
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "close_call": {
+   "class": "CloseCallEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "close_quarters": {
+   "class": "CloseQuartersEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "close_support": {
+   "class": "CloseSupportEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cluster_mine": {
+   "class": "ClusterMineEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cobra_stance": {
+   "class": "CobraStanceEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "code_of_chivalry": {
+   "class": "CodeOfChivalryEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cold_ire": {
+   "class": "ColdIreEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cold_snap": {
+   "class": "ColdSnapEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "collateral_misfortune": {
+   "class": "CollateralMisfortuneEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "combat_reflexes": {
+   "class": "CombatReflexesEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "come_to_aid": {
+   "class": "ComeToAidEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "commit_reserves": {
+   "class": "CommitReservesEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "commune_with_spirits": {
+   "class": "CommuneWithSpiritsEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "constrict": {
+   "class": "ConstrictEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "control": {
+   "class": "ControlEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "control_gravity": {
+   "class": "ControlGravityEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "corpse_slam": {
+   "class": "CorpseSlamEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "counterattack": {
+   "class": "CounterattackEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cover_tracks": {
+   "class": "CoverTracksEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "covering_fire": {
+   "class": "CoveringFireEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crack_in_reality": {
+   "class": "CrackInRealityEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crack_of_doom": {
+   "class": "CrackOfDoomEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crane_stance": {
+   "class": "CraneStanceEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crashland": {
+   "class": "CrashlandEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crawling_dead": {
+   "class": "CrawlingDeadEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "creeping_shadow": {
+   "class": "CreepingShadowEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crimson_trail": {
+   "class": "CrimsonTrailEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_compute_move_distance"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crowd_control": {
+   "class": "CrowdControlEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps",
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crowd_drift": {
+   "class": "CrowdDriftEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crowd_surf": {
+   "class": "CrowdSurfEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cruel_twist": {
+   "class": "CruelTwistEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "crushing_squall": {
+   "class": "CrushingSquallEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dangerous_current": {
+   "class": "DangerousCurrentEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "daring_strike": {
+   "class": "DaringStrikeEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dark_ritual": {
+   "class": "DarkRitualEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "darker_ritual": {
+   "class": "DarkerRitualEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "darkest_ritual": {
+   "class": "DarkestRitualEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dash_and_slash": {
+   "class": "DashAndSlashEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dead_mans_hand": {
+   "class": "DeadMansHandEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dead_or_alive": {
+   "class": "DeadOrAliveEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dead_shot": {
+   "class": "DeadShotEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deadfall_trap": {
+   "class": "DeadfallTrapEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deadly_swipe": {
+   "class": "DeadlySwipeEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "death_from_above": {
+   "class": "DeathFromAboveEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "death_grenade": {
+   "class": "DeathGrenadeEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "death_seeker": {
+   "class": "DeathSeekerEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_has_ultimate"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "death_trap": {
+   "class": "DeathTrapEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "decoy": {
+   "class": "DecoyEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_decoy_block"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deep_passage": {
+   "class": "DeepPassageEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "defend_the_innocent": {
+   "class": "DefendTheInnocentEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deflect_projectiles": {
+   "class": "DeflectProjectilesEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deja_vu": {
+   "class": "DejaVuEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "delayed_jump": {
+   "class": "DelayedJumpEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deluge": {
+   "class": "DelugeEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deployable_barrier": {
+   "class": "DeployableBarrierEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "deployable_bastion": {
+   "class": "DeployableBastionEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "devious_scheme": {
+   "class": "DeviousSchemeEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "devoted_followers": {
+   "class": "DevotedFollowersEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "diabolical_laughter": {
+   "class": "DiabolicalLaughterEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "die_hard": {
+   "class": "DieHardEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "discipline": {
+   "class": "DisciplineEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "disorient": {
+   "class": "DisorientEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "disruptor_grid": {
+   "class": "DisruptorGridEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "disruptor_jolt": {
+   "class": "DisruptorJoltEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "disruptor_pulse": {
+   "class": "DisruptorPulseEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "diversionary_assault": {
+   "class": "DiversionaryAssaultEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "diversionary_attack": {
+   "class": "DiversionaryAttackEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "diversionary_strike": {
+   "class": "DiversionaryStrikeEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "divert_attention": {
+   "class": "DivertAttentionEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dodge": {
+   "class": "DodgeEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dominate": {
+   "class": "DominateEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "drag_off": {
+   "class": "DragOffEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dragon_bond": {
+   "class": "DragonBondEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dragon_knight": {
+   "class": "DragonKnightEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Dragon Knight: Perform the primary action of a faceup skill card?",
+     "trigger": "after_movement",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dragon_stance": {
+   "class": "DragonStanceEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dread_razor": {
+   "class": "DreadRazorEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "drinking_buddies": {
+   "class": "DrinkingBuddiesEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "drop_trooper": {
+   "class": "DropTrooperEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "early_prototype": {
+   "class": "EarlyPrototypeEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ebb_and_flow": {
+   "class": "EbbAndFlowEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "electroblast": {
+   "class": "ElectroblastEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "electrocute": {
+   "class": "ElectrocuteEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "elementary_abjuration": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "elementary_enchantment": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "elementary_evocation": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "elevated_ambush": {
+   "class": "ElevatedAmbushEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "emergency_protocol": {
+   "class": "EmergencyProtocolEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "enchanted_path": {
+   "class": "EnchantedPathEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "enfeeblement": {
+   "class": "EnfeeblementEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "entangling_vines": {
+   "class": "EntanglingVinesEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "epicenter": {
+   "class": "EpicenterEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "equilibrium": {
+   "class": "EquilibriumEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "erratic_fireblast": {
+   "class": "ErraticFireblastEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "evade": {
+   "class": "EvadeEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "evasive_shot": {
+   "class": "EvasiveShotEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "even_the_odds": {
+   "class": "EvenTheOddsEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "evolutionary_response": {
+   "class": "EvolutionaryResponseEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "expedition_leader": {
+   "class": "ExpeditionLeaderEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "expert_duelist": {
+   "class": "ExpertDuelistEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "eyes_of_flame": {
+   "class": "EyesOfFlameEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "eyes_on_the_prey": {
+   "class": "EyesOnThePreyEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fabled_lance": {
+   "class": "FabledLanceEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fae_healing": {
+   "class": "FaeHealingEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fair_share": {
+   "class": "FairShareEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "familiar_ground": {
+   "class": "FamiliarGroundEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fast_as_lightning": {
+   "class": "FastAsLightningEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fast_forward": {
+   "class": "FastForwardEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fatal_bonds": {
+   "class": "FatalBondsEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fearless_lunge": {
+   "class": "FearlessLungeEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "feat_of_bravery": {
+   "class": "FeatOfBraveryEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "feeding_frenzy": {
+   "class": "FeedingFrenzyEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fiery_breath": {
+   "class": "FieryBreathEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fight_and_flight": {
+   "class": "FightAndFlightEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fight_as_one": {
+   "class": "FightAsOneEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "final_embrace": {
+   "class": "FinalEmbraceEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "finger_of_death": {
+   "class": "FingerOfDeathEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fissure": {
+   "class": "FissureEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "flame_belcher": {
+   "class": "FlameBelcherEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "flaming_breath": {
+   "class": "FlamingBreathEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "flashback": {
+   "class": "FlashbackEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fleeting_image": {
+   "class": "FleetingImageEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "float_like_a_butterfly": {
+   "class": "FloatLikeAButterflyEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "flurry_of_blows": {
+   "class": "FlurryOfBlowsEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Flurry of Blows: Repeat the attack on a different target?",
+     "trigger": "after_attack",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "focus": {
+   "class": "FocusEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "form_up": {
+   "class": "FormUpEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fortify": {
+   "class": "FortifyEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fresh_converts": {
+   "class": "FreshConvertsEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fungal_favor": {
+   "class": "FungalFavorEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "furious_charge": {
+   "class": "FuriousChargeEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "future_proof": {
+   "class": "FutureProofEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gathering_horde": {
+   "class": "GatheringHordeEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gatling_gun": {
+   "class": "GatlingGunEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "get_over_here": {
+   "class": "GetOverHereEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gifts_of_nature": {
+   "class": "GiftsOfNatureEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "glacial_barrier": {
+   "class": "GlacialBarrierEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "glorious_triumph": {
+   "class": "GloriousTriumphEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gnaw": {
+   "class": "GnawEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "grand_melee": {
+   "class": "GrandMeleeEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_build_choose_and_place"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "grappling_bolt": {
+   "class": "GrapplingBoltEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "grappling_branches": {
+   "class": "GrapplingBranchesEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "grasping_roots": {
+   "class": "GraspingRootsEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_abjuration": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_conjuration": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_enchantment": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_evocation": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_good": {
+   "class": "GreaterGoodEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_necromancy": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "greater_transmutation": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "grim_reaper": {
+   "class": "GrimReaperEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ground_shaker": {
+   "class": "GroundShakerEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "group_performance": {
+   "class": "GroupPerformanceEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "guardian_spirit": {
+   "class": "GuardianSpiritEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gunslinger": {
+   "class": "GunslingerEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "gust_of_wind": {
+   "class": "GustOfWindEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hand_crossbow": {
+   "class": "HandCrossbowEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "healing_spores": {
+   "class": "HealingSporesEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hear_nothing": {
+   "class": "HearNothingEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "heavy_crossbow": {
+   "class": "HeavyCrossbowEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "heavy_pilum": {
+   "class": "HeavyPilumEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "helping_hand": {
+   "class": "HelpingHandEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hidden_passage": {
+   "class": "HiddenPassageEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hide_traces": {
+   "class": "HideTracesEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "high_ground": {
+   "class": "HighGroundEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "high_voltage": {
+   "class": "HighVoltageEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "High Voltage: Defeat an enemy minion in radius?",
+     "trigger": "after_basic_skill",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "high_wire": {
+   "class": "HighWireEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hit_and_gone": {
+   "class": "HitAndGoneEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hit_and_run": {
+   "class": "HitAndRunEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hold_ground": {
+   "class": "HoldGroundEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hold_my_sake": {
+   "class": "HoldMySakeEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "holy_death_grenade": {
+   "class": "HolyDeathGrenadeEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hunt_down": {
+   "class": "HuntDownEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hunter_seeker": {
+   "class": "HunterSeekerEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hunting_season": {
+   "class": "HuntingSeasonEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "hurry_up": {
+   "class": "HurryUpEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ice_blast": {
+   "class": "IceBlastEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "illusionary_army": {
+   "class": "IllusionaryArmyEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "illusionary_force": {
+   "class": "IllusionaryForceEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "imbue_doubt": {
+   "class": "ImbueDoubtEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "imminent_eruption": {
+   "class": "ImminentEruptionEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_blue_steps",
+    "_first_target_keys"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "inner_strength": {
+   "class": "InnerStrengthEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "inscribe_the_runes": {
+   "class": "InscribeTheRunesEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "instinctive_reaction": {
+   "class": "InstinctiveReactionEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "into_the_canopy": {
+   "class": "IntoTheCanopyEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "into_thin_air": {
+   "class": "IntoThinAirEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "jinx": {
+   "class": "JinxEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps",
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Jinx: Move 1 space after discarding a card?",
+     "trigger": "after_card_discard",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "killing_ground": {
+   "class": "KillingGroundEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "killshot": {
+   "class": "KillshotEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "kinetic_blast": {
+   "class": "KineticBlastEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "kinetic_repulse": {
+   "class": "KineticRepulseEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "knife_of_the_living_dead": {
+   "class": "KnifeOfTheLivingDeadEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lead_astray": {
+   "class": "LeadAstrayEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lead_from_the_front": {
+   "class": "LeadFromTheFrontEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "leaping_strike": {
+   "class": "LeapingStrikeEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "legend_of_the_skies": {
+   "class": "LegendOfTheSkiesEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Legend of the Skies: perform the primary action of your previous turn slot?",
+     "trigger": "after_primary_action",
+     "uses_per_turn": 1
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_abjuration": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_conjuration": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_enchantment": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_evil": {
+   "class": "LesserEvilEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_evocation": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_necromancy": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lesser_transmutation": {
+   "class": "SpellAccessEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lethal_spin": {
+   "class": "LethalSpinEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "lift_up": {
+   "class": "LiftUpEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "light_crossbow": {
+   "class": "LightCrossbowEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "light_fingered": {
+   "class": "LightFingeredEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "light_pilum": {
+   "class": "LightPilumEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "liquid_leap": {
+   "class": "TeleportStrictEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "listen_up": {
+   "class": "ListenUpEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "littlefinger_of_death": {
+   "class": "LittlefingerOfDeathEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "living_tornado": {
+   "class": "LivingTornadoEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "living_tsunami": {
+   "class": "LivingTsunamiEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Living Tsunami: Move 1 space before attacking?",
+     "trigger": "before_attack",
+     "uses_per_turn": 1
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "log_trap": {
+   "class": "LogTrapEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "long_shot": {
+   "class": "LongShotEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "long_thrust": {
+   "class": "LongThrustEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "loosely_aimed_firebolts": {
+   "class": "LooselyAimedFireboltsEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_first_target_keys",
+    "_orange_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "loyal_retainer": {
+   "class": "LoyalRetainerEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "macabre_mayhem": {
+   "class": "MacabreMayhemEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mad_dash": {
+   "class": "MadDashEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "magic_trick": {
+   "class": "MagicTrickEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "magical_current": {
+   "class": "TeleportStrictEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "magnetic_dagger": {
+   "class": "MagneticDaggerEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "make_a_stand": {
+   "class": "MakeAStandEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "makeshift_minigun": {
+   "class": "MakeshiftMinigunEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "march_of_nature": {
+   "class": "MarchOfNatureEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "March of Nature: Place a Tree token in radius?",
+     "trigger": "after_resolve_card",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "marching_orders": {
+   "class": "MarchingOrdersEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mark_for_death": {
+   "class": "MarkForDeathEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mass_telekinesis": {
+   "class": "MassTelekinesisEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "master_duelist": {
+   "class": "MasterDuelistEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "master_of_illusions": {
+   "class": "MasterOfIllusionsEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "master_of_puppets": {
+   "class": "MasterOfPuppetsEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "master_skald": {
+   "class": "MasterSkaldEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "master_thief": {
+   "class": "MasterThiefEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mastery": {
+   "class": "MasteryEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "matter_of_honor": {
+   "class": "MatterOfHonorEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "melee": {
+   "class": "MeleeEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "menace": {
+   "class": "MenaceEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "metamorphosis": {
+   "class": "MetamorphosisEffect",
+   "module": "xargatha_effects",
+   "movement_aura": {
+    "pass_through_obstacles": true
+   },
+   "other_methods": [],
+   "overrides": [
+    "build_steps",
+    "get_stat_auras",
+    "get_movement_aura"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": [
+    {
+     "action_type_only": null,
+     "basic_only": false,
+     "count_filters": [
+      {
+       "relation": "ENEMY",
+       "type": "team_filter"
+      },
+      {
+       "distance_mode": "topology",
+       "max_range": 1,
+       "max_range_key": null,
+       "min_range": 0,
+       "min_range_key": null,
+       "origin_hex_key": null,
+       "origin_id": null,
+       "origin_key": null,
+       "type": "range_filter"
+      }
+     ],
+     "flat_bonus": null,
+     "multiplier": 1,
+     "stat_type": "MOVEMENT"
+    },
+    {
+     "action_type_only": null,
+     "basic_only": false,
+     "count_filters": [
+      {
+       "relation": "ENEMY",
+       "type": "team_filter"
+      },
+      {
+       "distance_mode": "topology",
+       "max_range": 1,
+       "max_range_key": null,
+       "min_range": 0,
+       "min_range_key": null,
+       "origin_hex_key": null,
+       "origin_id": null,
+       "origin_key": null,
+       "type": "range_filter"
+      }
+     ],
+     "flat_bonus": null,
+     "multiplier": 1,
+     "stat_type": "INITIATIVE"
+    }
+   ]
+  },
+  "middlefinger_of_death": {
+   "class": "MiddlefingerOfDeathEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mighty_punch": {
+   "class": "MightyPunchEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mighty_throw": {
+   "class": "MightyThrowEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mind_grip": {
+   "class": "MindGripEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "minefield": {
+   "class": "MinefieldEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mobile_scout": {
+   "class": "MobileScoutEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "monkey_business": {
+   "class": "MonkeyBusinessEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "monkey_trick": {
+   "class": "MonkeyTrickEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "monkey_twist": {
+   "class": "MonkeyTwistEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "monstrous_throw": {
+   "class": "MonstrousThrowEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "morbid_mosh": {
+   "class": "MorbidMoshEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mountain_guide": {
+   "class": "MountainGuideEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "multiple_projections": {
+   "class": "MultipleProjectionsEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "mystic_saplings": {
+   "class": "MysticSaplingsEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "narrow_escape": {
+   "class": "NarrowEscapeEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "natures_blessing": {
+   "class": "NaturesBlessingEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "natures_champion": {
+   "class": "NaturesChampionEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "natures_guardian": {
+   "class": "NaturesGuardianEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "natures_protector": {
+   "class": "NaturesProtectorEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "necromancy": {
+   "class": "NecromancyEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "necromastery": {
+   "class": "NecromasteryEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "nibble": {
+   "class": "NibbleEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "noble_blade": {
+   "class": "NobleBladeEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "oath_of_endurance": {
+   "class": "OathOfEnduranceEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "oath_of_fortitude": {
+   "class": "OathOfFortitudeEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "oath_of_perseverance": {
+   "class": "OathOfPerseveranceEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "one_man_army": {
+   "class": "OneManArmyEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps",
+    "get_passive_config"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "onslaught": {
+   "class": "OnslaughtEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "opening_shots": {
+   "class": "OpeningShotsEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "opening_volley": {
+   "class": "OpeningVolleyEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "opportunity_shot": {
+   "class": "OpportunityShotEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "outmaneuver": {
+   "class": "OutmaneuverEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "outnumber": {
+   "class": "OutnumberEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "outsmart": {
+   "class": "OutsmartEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "pack_ice": {
+   "class": "PackIceEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "paragon_of_grace": {
+   "class": "ParagonOfGraceEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "paragon_of_valor": {
+   "class": "ParagonOfValorEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "parry": {
+   "class": "ParryEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "path_of_ashes": {
+   "class": "PathOfAshesEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "path_of_cinders": {
+   "class": "PathOfCindersEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "path_of_flames": {
+   "class": "PathOfFlamesEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "path_to_victory": {
+   "class": "PathToVictoryEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "peak_precision": {
+   "class": "PeakPrecisionEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_post_attack_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "perfect_getaway": {
+   "class": "PerfectGetawayEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "perfect_self": {
+   "class": "PerfectSelfEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "perfected_design": {
+   "class": "PerfectedDesignEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "petrifying_stare": {
+   "class": "PetrifyingStareEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "phantasmal_champion": {
+   "class": "PhantasmalChampionEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "phantasmal_sentry": {
+   "class": "PhantasmalSentryEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "phantasmal_warrior": {
+   "class": "PhantasmalWarriorEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "phantom_strike": {
+   "class": "PhantomStrikeEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "pick_pocket": {
+   "class": "PickPocketEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "pile_on": {
+   "class": "PileOnEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "pin_down": {
+   "class": "PinDownEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "playing_with_fire": {
+   "class": "PlayingWithFireEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "pledge_of_allegiance": {
+   "class": "PledgeOfAllegianceEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "point_blank_shot": {
+   "class": "PointBlankShotEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "poisoned_dagger": {
+   "class": "PoisonedDaggerEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "poisoned_dart": {
+   "class": "PoisonedDartEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "poof": {
+   "class": "PoofEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "potion_explosion": {
+   "class": "PotionExplosionEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "power_overwhelming": {
+   "class": "PowerOverwhelmingEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "power_shot": {
+   "class": "PowerShotEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "prepare_spells": {
+   "class": "PrepareSpellsEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "prepared_shot": {
+   "class": "PreparedShotEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "prey_abundance": {
+   "class": "PreyAbundanceEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "prey_drive": {
+   "class": "PreyDriveEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "protect_the_weak": {
+   "class": "ProtectTheWeakEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "proven_warrior": {
+   "class": "ProvenWarriorEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "prowling_brute": {
+   "class": "ProwlingBruteEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "quickdraw": {
+   "class": "QuickdrawEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "racing_dead": {
+   "class": "RacingDeadEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "raging_stream": {
+   "class": "RagingStreamEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rain_of_arrows": {
+   "class": "RainOfArrowsEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ramming_speed": {
+   "class": "RammingSpeedEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rampaging_beast": {
+   "class": "RampagingBeastEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ransack": {
+   "class": "RansackEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rapid_redeployment": {
+   "class": "RapidRedeploymentEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rapid_thrusts": {
+   "class": "RapidThrustsEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ready_and_waiting": {
+   "class": "ReadyAndWaitingEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ready_for_war": {
+   "class": "ReadyForWarEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "on_ultimate_unlocked"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "recipe_for_disaster": {
+   "class": "RecipeForDisasterEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "reflect_projectiles": {
+   "class": "ReflectProjectilesEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "reign_of_winter": {
+   "class": "ReignOfWinterEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "after_attack",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "reload": {
+   "class": "ReloadEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "reverse_time": {
+   "class": "ReverseTimeEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rip": {
+   "class": "RipEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "riposte": {
+   "class": "RiposteEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "robbing_zombies": {
+   "class": "RobbingZombiesEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rock_solid": {
+   "class": "RockSolidEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rockslide": {
+   "class": "RockslideEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "roger_roger": {
+   "class": "RogerRogerEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rogue_skill_gold": {
+   "class": "RogueSkillGoldEffect",
+   "module": "rogue_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rogue_slippery_ground": {
+   "class": "SlipperyGroundEffect",
+   "module": "rogue_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rogue_wave": {
+   "class": "RogueWaveEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rolling_stone": {
+   "class": "RollingStoneEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rummage": {
+   "class": "RummageEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rune_mastery": {
+   "class": "RuneMasteryEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_configs",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "before_action",
+     "uses_per_turn": -1
+    },
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "before_defense",
+     "uses_per_turn": -1
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "rune_sigils": {
+   "class": "RuneSigilsEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_attack_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runeblaster": {
+   "class": "RuneblasterEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runebomb": {
+   "class": "RunebombEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runecaster": {
+   "class": "RunecasterEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runetrap": {
+   "class": "RunetrapEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runic_battleaxe": {
+   "class": "RunicBattleaxeEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runic_dagger": {
+   "class": "RunicDaggerEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "runic_hammer": {
+   "class": "RunicHammerEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "ruse": {
+   "class": "RuseEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "safe_landing": {
+   "class": "SafeLandingEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "safe_passage": {
+   "class": "SafePassageEffect",
+   "module": "snorri_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "safe_travels": {
+   "class": "SafeTravelsEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "salvage_parts": {
+   "class": "SalvagePartsEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sanguine_path": {
+   "class": "SanguinePathEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "savage_kick": {
+   "class": "SavageKickEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "scorching_blaze": {
+   "class": "ScorchingBlazeEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "scorching_breath": {
+   "class": "ScorchingBreathEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sealed_fate": {
+   "class": "SealedFateEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "searing_heat": {
+   "class": "SearingHeatEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "see_nothing": {
+   "class": "SeeNothingEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "seeds_of_fear": {
+   "class": "SeedsOfFearEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "seismic_assault": {
+   "class": "SeismicAssaultEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "seismic_slam": {
+   "class": "SeismicSlamEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "self_destruct": {
+   "class": "SelfDestructEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "send_flying": {
+   "class": "SendFlyingEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "set_an_example": {
+   "class": "SetAnExampleEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shadow_step": {
+   "class": "_ShadowTeleportEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shadow_walk": {
+   "class": "_ShadowTeleportEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shield": {
+   "class": "ShieldEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shield_bash": {
+   "class": "ShieldBashEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shield_of_decay": {
+   "class": "ShieldOfDecayEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shift_reality": {
+   "class": "ShiftRealityEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shock": {
+   "class": "ShockEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shoot_and_scoot": {
+   "class": "ShootAndScootEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shootout": {
+   "class": "ShootoutEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shotgun": {
+   "class": "ShotgunEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sidestep": {
+   "class": "SidestepEffect",
+   "module": "tigerclaw_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps",
+    "build_on_block_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sirens_call": {
+   "class": "SirensCallEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "slippery_ground": {
+   "class": "SlipperyGroundEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "smoke_bomb": {
+   "class": "SmokeBombEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "snap_shot": {
+   "class": "SnapShotEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sniff_out": {
+   "class": "SniffOutEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "snipe": {
+   "class": "SnipeEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "snowstorm": {
+   "class": "SnowstormEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spectacle": {
+   "class": "SpectacleEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spell_break": {
+   "class": "SpellBreakEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spinning_blade": {
+   "class": "SpinningBladeEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spirit_bear": {
+   "class": "SpiritBearEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spirit_wolf": {
+   "class": "SpiritWolfEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "split_attack": {
+   "class": "SplitAttackEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "split_throw": {
+   "class": "SplitThrowEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "spontaneous_immolation": {
+   "class": "SpontaneousImmolationEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sprouts_of_panic": {
+   "class": "SproutsOfPanicEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stage_dive": {
+   "class": "StageDiveEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stalking_scalpers": {
+   "class": "StalkingScalpersEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stand_guard": {
+   "class": "StandGuardEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "static_barrier": {
+   "class": "StaticBarrierEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "steady_advance": {
+   "class": "SteadyAdvanceEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "steam_discharge": {
+   "class": "SteamDischargeEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "steam_jump": {
+   "class": "SteamJumpEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sting_like_a_bee": {
+   "class": "StingLikeABeeEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stomping_step": {
+   "class": "StompingStepEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stone_carapace": {
+   "class": "StoneCarapaceEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stone_gaze": {
+   "class": "StoneGazeEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stone_grip": {
+   "class": "StoneGripEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stop_projectiles": {
+   "class": "StopProjectilesEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "storm_spirit": {
+   "class": "StormSpiritEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stranger_tide": {
+   "class": "TeleportNoSpawnEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "strike_like_a_tiger": {
+   "class": "StrikeLikeATigerEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "strolling_stone": {
+   "class": "StrollingStoneEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "stunt_doubles": {
+   "class": "StuntDoublesEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sudden_breeze": {
+   "class": "SuddenBreezeEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "super_shotgun": {
+   "class": "SuperShotgunEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "supercharged_cannon": {
+   "class": "SuperchargedCannonEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "suppress": {
+   "class": "SuppressEffect",
+   "module": "swift_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "swift_justice": {
+   "class": "SwiftJusticeEffect",
+   "module": "whisper_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_has_ultimate"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "swoop_in": {
+   "class": "SwoopInEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tactical_gambit": {
+   "class": "TacticalGambitEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "take_off": {
+   "class": "TakeOffEffect",
+   "module": "widget_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "team_spirit": {
+   "class": "TeamSpiritEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tear": {
+   "class": "TearEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "telekinesis": {
+   "class": "TelekinesisEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "temporal_judgment": {
+   "class": "TemporalJudgmentEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "temporal_punch": {
+   "class": "TemporalPunchEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "temporal_slam": {
+   "class": "TemporalSlamEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "terrify": {
+   "class": "TerrifyEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "testudo": {
+   "class": "TestudoEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "that_way": {
+   "class": "ThatWayEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "the_archwizard": {
+   "class": "TheArchwizardEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "should_offer_passive",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "The Archwizard: cast Wish instead of preparing spells?",
+     "trigger": "before_prepare_spellbook",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "the_right_hand": {
+   "class": "TheRightHandEffect",
+   "module": "takahide_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "the_ultimate_trick": {
+   "class": "TheUltimateTrickEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "theatrics": {
+   "class": "TheatricsEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "there_and_back_again": {
+   "class": "ThereAndBackAgainEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "this_is_my_broomstick": {
+   "class": "ThisIsMyBroomstickEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "this_way": {
+   "class": "ThisWayEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "threaten": {
+   "class": "ThreatenEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "threatening_slash": {
+   "class": "ThreateningSlashEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "throw_the_gauntlet": {
+   "class": "ThrowTheGauntletEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "throwing_axe": {
+   "class": "ThrowingAxeEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "throwing_spear": {
+   "class": "ThrowingSpearEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "thunder_boomerang": {
+   "class": "ThunderBoomerangEffect",
+   "module": "wasp_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "thunder_shot": {
+   "class": "ThunderShotEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tidal_blast": {
+   "class": "TidalBlastEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tide_of_darkness": {
+   "class": "TideOfDarknessEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tiger_stance": {
+   "class": "TigerStanceEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tightrope": {
+   "class": "TightropeEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_bomb": {
+   "class": "TimeBombEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_capsule": {
+   "class": "TimeCapsuleEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_build_retrieval_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_loop": {
+   "class": "TimeLoopEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_swap_position_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_snare": {
+   "class": "TimeSnareEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_discard_resolved_enemy_steps"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_to_reconsider": {
+   "class": "TimeToReconsiderEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_trap": {
+   "class": "TimeTrapEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_walk": {
+   "class": "TimeWalkEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "time_warp": {
+   "class": "TimeWarpEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "token_of_gratitude": {
+   "class": "TokenOfGratitudeEffect",
+   "module": "rowenna_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "toss_away": {
+   "class": "TossAwayEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "toxic_tranquility": {
+   "class": "ToxicTranquilityEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trace": {
+   "class": "TraceEffect",
+   "module": "garrus_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trailblazer": {
+   "class": "TrailblazerEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trample": {
+   "class": "TrampleEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "treacherous_ground": {
+   "class": "TreacherousGroundEffect",
+   "module": "mrak_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tread_lightly": {
+   "class": "TreadLightlyEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tree_of_plenty": {
+   "class": "TreeOfPlentyEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tree_slam": {
+   "class": "TreeSlamEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "treetop_ride": {
+   "class": "TreetopRideEffect",
+   "module": "wuk_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "treetop_sentinel": {
+   "class": "TreetopSentinelEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trip_mine": {
+   "class": "TripMineEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "troop_movement": {
+   "class": "TroopMovementEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trouble_brewing": {
+   "class": "TroubleBrewingEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "true_grit": {
+   "class": "TrueGritEffect",
+   "module": "brynn_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "trusted_sidekick": {
+   "class": "TrustedSidekickEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "tumble_shot": {
+   "class": "TumbleShotEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "turn_into_statues": {
+   "class": "TurnIntoStatuesEffect",
+   "module": "xargatha_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "twin_strike": {
+   "class": "TwinStrikeEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "twist_fate": {
+   "class": "TwistFateEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unbound_fury": {
+   "class": "UnboundFuryEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "on_ultimate_unlocked"
+   ],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unexpected_journey": {
+   "class": "UnexpectedJourneyEffect",
+   "module": "hanu_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unlimited_firepower": {
+   "class": "UnlimitedFirepowerEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_stat_auras"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": [
+    {
+     "action_type_only": null,
+     "basic_only": false,
+     "count_filters": [],
+     "flat_bonus": 1,
+     "multiplier": 1,
+     "stat_type": "RANGE"
+    },
+    {
+     "action_type_only": null,
+     "basic_only": false,
+     "count_filters": [],
+     "flat_bonus": 1,
+     "multiplier": 1,
+     "stat_type": "RADIUS"
+    }
+   ]
+  },
+  "unstable_portal": {
+   "class": "UnstablePortalEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unstable_timeline": {
+   "class": "UnstableTimelineEffect",
+   "module": "emmitt_effects",
+   "movement_aura": null,
+   "other_methods": [
+    "_timeline_steps"
+   ],
+   "overrides": [
+    "build_steps",
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unstoppable_force": {
+   "class": "UnstoppableForceEffect",
+   "module": "ursafar_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "unwavering_resolve": {
+   "class": "UnwaveringResolveEffect",
+   "module": "sabina_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "updated_design": {
+   "class": "UpdatedDesignEffect",
+   "module": "trinkets_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "vampiric_shield": {
+   "class": "VampiricShieldEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "vanish": {
+   "class": "VanishEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_defense_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "vantage_point": {
+   "class": "VantagePointEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "venerated_totem": {
+   "class": "VeneratedTotemEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "venom_strike": {
+   "class": "VenomStrikeEffect",
+   "module": "rogue_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "vile_vial": {
+   "class": "VileVialEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "violent_conflagration": {
+   "class": "ViolentConflagrationEffect",
+   "module": "ignatia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "violent_torrent": {
+   "class": "ViolentTorrentEffect",
+   "module": "arien_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "viper_stance": {
+   "class": "ViperStanceEffect",
+   "module": "min_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "walk_the_plank": {
+   "class": "WalkThePlankEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "walking_dead": {
+   "class": "WalkingDeadEffect",
+   "module": "mortimer_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "wall_of_frost": {
+   "class": "WallOfFrostEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "war_drummer": {
+   "class": "WarDrummerEffect",
+   "module": "brogan_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "warning_shot": {
+   "class": "WarningShotEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "warrior_spirit": {
+   "class": "WarriorSpiritEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "watch_how_i_soar": {
+   "class": "WatchHowISoarEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "weakness": {
+   "class": "WeaknessEffect",
+   "module": "dodger_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "were_not_done_yet": {
+   "class": "WereNotDoneYetEffect",
+   "module": "bain_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "what_the_hell_are_you": {
+   "class": "WhatTheHellAreYouEffect",
+   "module": "nebkher_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": false,
+     "prompt": "",
+     "trigger": "after_laugh",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "wild_hunt": {
+   "class": "WildHuntEffect",
+   "module": "silverarrow_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_passive_config",
+    "get_passive_steps"
+   ],
+   "passive_configs": [
+    {
+     "is_optional": true,
+     "prompt": "Wild Hunt: Move 2 spaces in a straight line?",
+     "trigger": "before_action",
+     "uses_per_turn": 0
+    }
+   ],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "winter_dagger": {
+   "class": "WinterDaggerEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "winter_scepter": {
+   "class": "WinterScepterEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "winter_spear": {
+   "class": "WinterSpearEffect",
+   "module": "tali_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "wire_dancers": {
+   "class": "WireDancersEffect",
+   "module": "razzle_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "witching_hour": {
+   "class": "WitchingHourEffect",
+   "module": "cordelia_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "get_action_prevention_reason"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "worthy_opponent": {
+   "class": "WorthyOpponentEffect",
+   "module": "misa_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "x_marks_the_spot": {
+   "class": "XMarksTheSpotEffect",
+   "module": "cutter_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  }
+ },
+ "spells": {
+  "banishment": {
+   "class": "BanishmentEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "burning_hands": {
+   "class": "BurningHandsEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "cloud_kill": {
+   "class": "CloudKillEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "create_undead": {
+   "class": "CreateUndeadEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dimension_door": {
+   "class": "DimensionDoorEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "disintegrate": {
+   "class": "DisintegrateEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "dominate_person": {
+   "class": "DominatePersonEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "energy_drain": {
+   "class": "EnergyDrainEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "expeditious_retreat": {
+   "class": "ExpeditiousRetreatEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "find_familiar": {
+   "class": "FindFamiliarEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "fireball": {
+   "class": "FireballEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "invulnerability": {
+   "class": "InvulnerabilityEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "magic_missile": {
+   "class": "MagicMissileEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "midas_touch": {
+   "class": "MidasTouchEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "polymorph": {
+   "class": "PolymorphEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "power_word_kill": {
+   "class": "PowerWordKillEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shield": {
+   "class": "ShieldEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "shocking_grasp": {
+   "class": "ShockingGraspEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "suggestion": {
+   "class": "SuggestionEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "sunburst": {
+   "class": "SunburstEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "vampiric_touch": {
+   "class": "VampiricTouchEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  },
+  "wish": {
+   "class": "WishEffect",
+   "module": "gydion_effects",
+   "movement_aura": null,
+   "other_methods": [],
+   "overrides": [
+    "build_steps"
+   ],
+   "passive_configs": [],
+   "plays_two_cards": false,
+   "stat_auras": []
+  }
+ }
+}

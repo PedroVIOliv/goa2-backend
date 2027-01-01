@@ -1,0 +1,21 @@
+[package]
+name = "goa2-bot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The Guards of Atlantis II bots on top of the goa2 engine: the game loop, the conductor and the agents"
+
+[dependencies]
+goa2 = { path = ".." }
+# Only to write the list of moves (`meta.json`) and read the check tapes.
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"
+# The `.npz` (B6): zip and deflate by hand on top of what is already in `Cargo.lock`.
+flate2 = "1"
+# The generator (B10): the teams' seeds and the game's identity are SHA-256, as in Python. It is already
+# in `Cargo.lock` (the server uses the same version); it brings no tokio, axum or hyper.
+sha2 = "0.11"
+
+[dev-dependencies]
+# The round-trip test reads Python's `meta.json`; without this `serde_json` can be off by 1 ULP in a decimal.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

@@ -1,0 +1,31 @@
+[package]
+name = "goa2-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Servidor REST e WebSocket do Guards of Atlantis II sobre o motor goa2"
+
+[dependencies]
+goa2 = { path = ".." }
+# The bots (B7): the server's `random` uses the `RandomBot`'s choices; `goa2-bot` only depends on the engine.
+goa2-bot = { path = "../bot" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+# Only the features of the design (docs/pesquisa/servidor-rust.md, section 1).
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+# Without the `ws` feature since F9: the WebSocket is `yawc`'s (below), which compresses.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# F9 (WebSocket compression): `yawc` negotiates `permessage-deflate` and plugs into axum's upgrade
+# (feature `axum`); `zlib` swaps the Rust deflate (miniz_oxide) for `zlib-rs`, also pure Rust
+# (no C to cross) and 2 to 3 times faster at the same level (docs/pesquisa/servidor-rust.md,
+# section 1). `bytes` is the message that goes into each connection's queue (the same allocation, no copy);
+# `futures` brings the WebSocket's `SinkExt::send`. Server only: the engine does not depend on them.
+yawc = { version = "0.5", default-features = false, features = ["axum", "zlib"] }
+bytes = "1"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+# F12 (shared replays): the baked groups come out in brotli; whoever does not accept brotli gets
+# gzip; the game -> link index uses the id's SHA-256, like Python (`shares.py`). Server only:
+# the `goa2` engine does not depend on any of them.
+brotli = "9"
+flate2 = "1"
+sha2 = "0.11"
