@@ -1,6 +1,6 @@
 //! The game clock (F6), **without waiting real time**: the time is injected (`Live::with_time_source`).
 //!
-//! The clock **survives the rewind** (Python's defect 2) and the restart, the pause by consensus, and the
+//! The clock **survives the rewind** and the restart, the pause by consensus, and the
 //! refusal of the undo after an automatic decision.
 
 use goa2::data::heroes;
@@ -337,7 +337,7 @@ impl Rig {
     }
 }
 
-/// Python's defect 2, the opposite: the clock **stays the same** after the rewind, and the
+/// The clock **stays the same** after the rewind, the turn starts again with its full time, and the
 /// proposal's negotiation is charged to nobody.
 #[test]
 fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
@@ -372,13 +372,13 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
     assert_eq!(resolved["outcome"], "applied", "{resolved}");
 
     // The game went back to planning, with Brogan without a card; the clock is the same (it was not
-    // recreated: Python recreates it and goes back to waiting for the players) and the 60 s were not charged.
+    // recreated) and the turn has its full time, which the 60 s were not taken from.
     assert_eq!(rig.live.st.phase, goa2::domain::state::Phase::Planning);
     let clock = rig.live.clock().unwrap();
     assert_eq!(clock.status.name(), "RUNNING");
     assert!(clock.revision > revision);
-    assert_eq!(rig.player("hero_arien").planning_allowance_ms, 90_000);
-    assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 70_000);
+    assert_eq!(rig.player("hero_arien").planning_allowance_ms, 100_000);
+    assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 100_000);
     assert_eq!(
         rig.live.clock().unwrap().active_hero_ids,
         ["hero_brogan"],
@@ -388,7 +388,40 @@ fn the_clock_survives_a_rewind_and_an_open_proposal_stops_it() {
     assert!(!rig.live.clock().unwrap().human_action_seen_this_turn);
     // And his clock starts running again from the instant of the resolution.
     rig.commit(1, 105_000);
-    assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 65_000);
+    assert_eq!(rig.player("hero_brogan").planning_allowance_ms, 95_000);
+}
+
+/// Going back inside the turn being played, after the clock chose a card for somebody: he chooses
+/// again, with the turn's time. Left locked, and no clock running, an absent player stopped the table.
+#[test]
+fn a_rewind_inside_the_turn_frees_whoever_the_clock_played_for() {
+    let mut rig = Rig::new("rewind-locked", &head_1v1(long_clock()));
+    rig.ready_all(1_000, 0);
+    rig.commit(0, 11_000);
+    let hand = rig.live.st.heroes[1].hand.len();
+    rig.script.lock().unwrap().push_back((0, hand));
+    // 100 s of planning and 30 s of bank.
+    rig.at(131_000);
+    rig.live.on_deadline();
+    rig.drain();
+    assert!(rig.player("hero_brogan").planning_locked_by_timeout);
+
+    let (id, _) = rig.propose(
+        0,
+        &json!({"type": "PROPOSE_OVERRIDE", "family": "rewind", "to": 1}),
+        140_000,
+    );
+    rig.vote(1, &id, 141_000, 0);
+    assert_eq!(rig.live.st.phase, goa2::domain::state::Phase::Planning);
+    let brogan = rig.player("hero_brogan");
+    assert!(!brogan.planning_locked_by_timeout);
+    assert_eq!(
+        (brogan.planning_allowance_ms, brogan.time_bank_ms),
+        (100_000, 0),
+        "the turn's time comes back, the bank does not"
+    );
+    assert_eq!(rig.live.clock().unwrap().active_hero_ids, ["hero_brogan"]);
+    assert_eq!(rig.live.clock_due_at(), Some(241_000));
 }
 
 /// The `pause` family: after the vote the clock freezes (nobody is charged) and only comes back when everyone

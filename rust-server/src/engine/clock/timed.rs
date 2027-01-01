@@ -841,19 +841,15 @@ impl Timed<'_> {
     /// the same, Time Banks included (no refund and no increment). The turn the table went back to
     /// starts again with full turn allowances, because it is played again. A finished game that the
     /// rewind reopened runs again.
-    ///
-    /// One difference from Python, on purpose: going back inside the turn being played keeps what was
-    /// already spent of it (`restart_turn` does nothing on the clock's own turn).
     pub fn after_rewind(&mut self, at: i64) {
         let (round, turn) = self.round_turn();
-        // Rebuilding the game costs nobody.
-        self.clock.last_settled_at_ms = Some(at);
+        // Rebuilding the game costs nobody, and the turn being played starts again too: whoever the
+        // clock had already played for chooses again.
         self.clock
             .restart_turn(self.config, u32::from(round), u32::from(turn), at);
         // It was the table that decided to go back: nobody is absent. The turn played again still
         // counts as automatic if nobody plays it.
         self.clock.consecutive_automatic_turns = 0;
-        self.clock.human_action_seen_this_turn = false;
         if self.clock.status == ClockStatus::Finished {
             self.clock.status = ClockStatus::Running;
             self.clock.revision += 1;

@@ -1,5 +1,7 @@
 # Python server defects to fix
 
+> Version 9 · 31/12/2026 · defects 2, 7 and 8: fixed in the original Python too (#86, #87, #89). The Rust clock now does on a rewind exactly what Python's does.
+>
 > Version 8 · 31/12/2026 · defect 9: the original Python fixed it (#90, #91, #92, rules version 12) and the Rust now does what Python does, version by version; its own narrower rules are gone.
 >
 > Version 7 · 10/12/2026 · defect 9: the two causes are fixed in Rust (the shield of Mrak's Rock Solid is no longer born for a card in hand nor offered before the card resolves; Emmitt's Time Capsule log is cleared after the closing steps and its retrieve never takes a revealed card), with the net kept; scan of the rule of "a card-bound effect is not created for a card that is not in play" (branch `turn-card-fixes`).
@@ -36,7 +38,7 @@ Findings in the Python server during the design of the Rust server (`docs/pesqui
 
 **Likely fix.** On the rewind path, after redoing, recreate the clock from the game's `time_control`, with the time each player had at the point rewound to, or at least with the time they had before the rewind. Choosing which is a product rule.
 
-**In Rust:** the clock continues after the rewind (decision 4 of the server design).
+**Fixed in Python** by #86 (28/12/2026): the clock goes on, the turn gone back to starts with its full time, and the banks stay as they were. **In Rust:** the same, rewinds inside the turn being played included.
 
 ## 3. Decision history accepts the token of another game
 
@@ -86,7 +88,7 @@ Findings in the Python server during the design of the Rust server (`docs/pesqui
 
 **Likely fix.** Compute the immunity without going through the topological distance (or keep the result during the query), so that `are_connected` does not depend on itself.
 
-**In Rust:** does not hang (the random games with NebKher on the 6 maps run to the end). With no reference game, the behavior in this situation is not checked; see "Not covered" in `docs/construcao.md`.
+**Fixed in Python** by #87 (28/12/2026): an immunity radius stops at the crack. **In Rust:** the same, with a test in `tests/pieces.rs`.
 
 ## 8. Upgrade answer with a `card_id` that is not text freezes the game
 
@@ -96,7 +98,7 @@ Findings in the Python server during the design of the Rust server (`docs/pesqui
 
 **Likely fix.** In `resolve`, only look at the selection if `hero_id` and `card_id` are `str` (or catch the `TypeError` and treat it as an illegal answer); in general, have `process_stack` put the step back on the stack when `resolve` raises an exception because of the input.
 
-**In Rust:** asks again (`ACTION_RESULT INPUT_NEEDED` and `STATE_UPDATE UPGRADE_PHASE`), the connection goes on and the game moves; `Session::answer` (`src/engine/session.rs`) already treats the `UPGRADE_PHASE` like Python's step, ignoring the answer that does not count (`card_id` or `hero_id` that is not text, hero with no upgrade, card not offered) and running the step again (section 7 of the server design, malformed answer).
+**Fixed in Python** by #89 (29/12/2026). **In Rust:** asks again (`ACTION_RESULT INPUT_NEEDED` and `STATE_UPDATE UPGRADE_PHASE`), the connection goes on and the game moves; `Session::answer` (`src/engine/session.rs`) already treats the `UPGRADE_PHASE` like Python's step, ignoring the answer that does not count (`card_id` or `hero_id` that is not text, hero with no upgrade, card not offered) and running the step again (section 7 of the server design, malformed answer).
 
 ## 9. A hero who loses his turn card before acting hangs the resolution
 

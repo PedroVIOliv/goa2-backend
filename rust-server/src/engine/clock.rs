@@ -605,34 +605,24 @@ impl Clock {
         turn: u32,
         now_ms: i64,
     ) -> bool {
-        self.enter_turn(config, round, turn, now_ms, true)
-    }
-
-    /// The same as `begin_shared_turn`, without the bank increment: the table goes back to a turn that
-    /// already played (rewind) and plays again with the turn's reserves full, but the bank each one
-    /// spent stays spent (`rewind_game_clock`).
-    pub fn restart_turn(
-        &mut self,
-        config: &TimeControl,
-        round: u32,
-        turn: u32,
-        now_ms: i64,
-    ) -> bool {
-        self.enter_turn(config, round, turn, now_ms, false)
-    }
-
-    fn enter_turn(
-        &mut self,
-        config: &TimeControl,
-        round: u32,
-        turn: u32,
-        now_ms: i64,
-        increment: bool,
-    ) -> bool {
         if (self.turn_round, self.turn_number) == (round, turn) {
             return false;
         }
         self.settle(now_ms);
+        self.restart_turn(config, round, turn, now_ms);
+        // A negative bank is debt: the increment pays it before filling the reserve.
+        let credit = config.bank_increment_ms();
+        for (_, p) in &mut self.players {
+            let repaid = p.overrun_ms.min(credit);
+            p.overrun_ms -= repaid;
+            p.time_bank_ms = config.max_bank_ms().min(p.time_bank_ms + credit - repaid);
+        }
+        true
+    }
+
+    /// `_open_turn`: the turn starts with its reserves full and nobody locked. On its own, the table
+    /// goes back to a turn that already played (rewind): the bank each one spent stays spent.
+    pub fn restart_turn(&mut self, config: &TimeControl, round: u32, turn: u32, now_ms: i64) {
         self.turn_round = round;
         self.turn_number = turn;
         self.level_up_round = None;
@@ -647,20 +637,10 @@ impl Clock {
             p.upgrade_allowance_ms = 0;
             p.planning_complete = false;
             p.planning_locked_by_timeout = false;
-            // A negative bank is debt: the increment pays it before filling the reserve.
-            let credit = if increment {
-                config.bank_increment_ms()
-            } else {
-                0
-            };
-            let repaid = p.overrun_ms.min(credit);
-            p.overrun_ms -= repaid;
-            p.time_bank_ms = config.max_bank_ms().min(p.time_bank_ms + credit - repaid);
         }
         self.clear_active();
         self.last_settled_at_ms = Some(now_ms);
         self.revision += 1;
-        true
     }
 
     /// `grant_initiative_bonus`: the bonus of the resolution's first primary actor.
