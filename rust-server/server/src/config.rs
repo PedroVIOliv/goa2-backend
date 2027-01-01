@@ -137,6 +137,16 @@ pub struct Config {
     /// `GOA2_HYBRID_VALUE_MODEL` (`path:digest`, the same value as the Python server): the `ismcts`
     /// without `artifact` evaluates the leaves with the network (B11b, `crate::model`). `None`: material leaf.
     pub hybrid_model: Option<String>,
+    /// `GOA2_HUMAN_OFFER_FILTER` (off by default): the human seats see what the bot-only offer filter would
+    /// hide marked disabled instead (`Game::human_offer_filter`): an attack, skill, spell or "choose one"
+    /// mode that would stop for lack of a target before doing anything, a skill that changes nothing, a
+    /// copied action's fast travel with nowhere safe to go, and an idle repeat's YES stay on offer, listed
+    /// in the request's `disabled_options` with a reason (`NO_VALID_TARGET`, `NO_EFFECT`,
+    /// `NO_SAFE_DESTINATION`, `NOTHING_TO_REPEAT`). Nothing is hidden, so answers are accepted as always.
+    /// The bot-only answers stay the bots' (NebKher's laugh keeps its NO, nothing is forced). Python has no
+    /// such setting (intentional difference, this server only): off, a human gets production's exact
+    /// questions, with no `disabled_options` key.
+    pub human_offer_filter: bool,
     /// `GOA2_HYBRID_MAX_RECORDS` and `GOA2_HYBRID_MAX_EDGES` (default 2048 and 12288, B9's proposal
     /// for the Pi: about 5.5 MiB of scratch per search thread): a hybrid leaf position above
     /// the cap is not evaluated and the decision falls back to the rule of thumb (`fallback=error`). Python
@@ -194,6 +204,7 @@ impl Default for Config {
             bot_searches: 2,
             search_workers: 1,
             hybrid_model: None,
+            human_offer_filter: false,
             hybrid_ceiling: Some(crate::model::DEFAULT_CEILING),
             bot_queue_timeout: Duration::from_secs(1),
             ws_deflate_level: 2,
@@ -311,6 +322,7 @@ impl Config {
             c.search_workers = usize::try_from(n.max(1)).unwrap_or(1);
         }
         c.hybrid_model = var("GOA2_HYBRID_VALUE_MODEL");
+        c.human_offer_filter = flag("GOA2_HUMAN_OFFER_FILTER");
         let records = number::<usize>("GOA2_HYBRID_MAX_RECORDS")?;
         let edges = number::<usize>("GOA2_HYBRID_MAX_EDGES")?;
         if records.is_some() || edges.is_some() {

@@ -188,6 +188,39 @@ impl OptionInfo {
     }
 }
 
+/// Why an offered option is shown disabled (the wire's `disabled_options`): what the offer filter would have
+/// hidden from a bot, left on offer for a human seat with `Game::human_offer_filter`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DisabledReason {
+    /// An attack, skill, spell or "choose one" mode whose first mandatory choice has no candidate.
+    NoValidTarget,
+    /// A skill that changes nothing on any answer the hero could give.
+    NoEffect,
+    /// A fast travel with nowhere safe to go.
+    NoSafeDestination,
+    /// An idle repeat's YES: its first choice has nothing to choose.
+    NothingToRepeat,
+}
+
+impl DisabledReason {
+    /// The code the frontend reads.
+    pub fn name(self) -> &'static str {
+        match self {
+            DisabledReason::NoValidTarget => "NO_VALID_TARGET",
+            DisabledReason::NoEffect => "NO_EFFECT",
+            DisabledReason::NoSafeDestination => "NO_SAFE_DESTINATION",
+            DisabledReason::NothingToRepeat => "NOTHING_TO_REPEAT",
+        }
+    }
+}
+
+/// An offered option that the seat sees disabled, and why. The option is still in `Request::options`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Disabled {
+    pub option: Sel,
+    pub reason: DisabledReason,
+}
+
 /// `InputRequest` (`domain/input.py`). `wire::request_json` gives the JSON the frontend receives.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -217,6 +250,10 @@ pub struct Request {
     /// plays the seat answers `options[0]` on the spot, with no search and no draw, and without counting it
     /// as a decision (it is not a choice). Never set for a seat without the filter.
     pub forced: bool,
+    /// The options of `options` that the offer filter would have hidden from a bot and that a seat with only
+    /// `Game::human_offer_filter` sees disabled instead, each with its reason (`disabled_options` on the
+    /// wire). Empty, with no allocation, for every other seat and question, and inside a rehearsal.
+    pub disabled: Vec<Disabled>,
 }
 
 impl Request {
@@ -238,12 +275,19 @@ impl Request {
             context: Vec::new(),
             controlled: None,
             forced: false,
+            disabled: Vec::new(),
         }
     }
 
     /// The question is answered by whoever plays the seat, with no choice (see `forced`).
     pub fn forced(mut self) -> Request {
         self.forced = true;
+        self
+    }
+
+    /// The options that stay on offer disabled (see `disabled`).
+    pub fn disabled(mut self, disabled: Vec<Disabled>) -> Request {
+        self.disabled = disabled;
         self
     }
 

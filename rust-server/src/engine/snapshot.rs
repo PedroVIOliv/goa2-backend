@@ -330,6 +330,8 @@ pub fn load(game: &Game, snap: &Value) -> Result<State, String> {
         probe_depth: 0,
         in_simulation: false,
         in_net: false,
+        marking: false,
+        hidden_read: false,
         answer_forced: false,
         markers: markers(&snap["markers"], &entity),
         marker_order: marker_order(&snap["marker_order"]),

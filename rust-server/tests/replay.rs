@@ -575,6 +575,7 @@ fn the_offer_filter_seats_follow_the_table_order() {
         BotSeats {
             tracks_reveals: false,
             offer_filter: mask,
+            human_offer_filter: 0,
         },
     )
     .unwrap();
@@ -607,6 +608,7 @@ fn restart_and_rewind_keep_the_offer_filter() {
     let seats = BotSeats {
         tracks_reveals: true,
         offer_filter: 0b10,
+        human_offer_filter: 0,
     };
     let restored =
         restore_tracking(&setup, &table.records, board(), &catalog, OPTIONS, seats).unwrap();

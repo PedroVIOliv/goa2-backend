@@ -245,6 +245,13 @@ pub struct Game {
     /// `engine::probe::narrows`); a seat without it gets production's exact question. A game without a bot
     /// leaves it at 0 and pays nothing for it.
     pub offer_filter: u16,
+    /// The offer filter's marking only, per seat (the live server's `GOA2_HUMAN_OFFER_FILTER`, for the human
+    /// seats; 0 by default): a seat with it is offered production's whole list, and the options the filter
+    /// would hide from a bot stay on offer, disabled with a reason (`Request::disabled`, `disabled_options` on
+    /// the wire; see `engine::probe::marks`). It is asked every question production asks with every answer a
+    /// human could mean (NebKher's laugh keeps its NO), and nothing is forced (`engine::probe::bot_only`).
+    /// Inside a rehearsal the seat is filtered as a bot, which is how the verdicts are computed.
+    pub human_offer_filter: u16,
     /// With the offer filter on, the turn's menu also drops a skill that changes nothing on any answer the hero
     /// could give (`probe::skill_does_something`). On by default. Off: only a skill with nothing to
     /// choose is dropped, as the fork's filter did; the tests that follow the fork's recorded games
@@ -440,6 +447,14 @@ pub struct State {
     /// something" (a "choose one" cut to its first mode) is off, since the other modes may be the ones that
     /// change the game. A dry run started from inside it (`choice_does_something`) turns it off again.
     pub in_net: bool,
+    /// The rehearsals run from here decide a mark that a human seat will see (`probe::marking`), and that
+    /// seat must not learn the other heroes' hands from it. A step that reads what cards a hand holds, not
+    /// how many (`ForceDiscardByColor`, `ForceDiscardKind`), sets `hidden_read` on the copy while this is
+    /// on, and a rehearsal that ends dead on such a copy counts as alive instead (the option stays unmarked).
+    /// Off outside `probe::marking`, so a bot's rehearsal never sees it.
+    pub marking: bool,
+    /// See `marking`: this copy has read the cards of a hand.
+    pub hidden_read: bool,
     /// A question that the offer filter narrowed to its only option and that the fork never asked
     /// (`Request::forced`) is answered by the engine itself, on the spot, with that option: the
     /// state a bot searches on, a self-play game, a generated one. The live server leaves it off
@@ -566,10 +581,12 @@ impl Game {
 
     /// Turns the bot-only offer filter on for these seats (hero indices) and off for the others.
     pub fn set_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
-        self.offer_filter = seats
-            .into_iter()
-            .filter_map(|h| 1u16.checked_shl(u32::from(h)))
-            .fold(0, |mask, bit| mask | bit);
+        self.offer_filter = seat_mask(seats);
+    }
+
+    /// Turns the offer filter's marking only (`human_offer_filter`) on for these seats and off for the others.
+    pub fn set_human_offer_filter(&mut self, seats: impl IntoIterator<Item = u8>) {
+        self.human_offer_filter = seat_mask(seats);
     }
 
     /// The offer filter on for every seat (self-play, generation, arena, benchmarks).
@@ -582,6 +599,16 @@ impl Game {
     #[inline]
     pub fn offer_filtered(&self, hero: u8) -> bool {
         self.offer_filter.checked_shr(u32::from(hero)).unwrap_or(0) & 1 == 1
+    }
+
+    /// Is the offer filter's marking only on for this seat (`human_offer_filter`)?
+    #[inline]
+    pub fn human_offer_filtered(&self, hero: u8) -> bool {
+        self.human_offer_filter
+            .checked_shr(u32::from(hero))
+            .unwrap_or(0)
+            & 1
+            == 1
     }
 
     /// `CardEffectRegistry.get(card.effect_id)`, already resolved at game creation.
@@ -1027,6 +1054,7 @@ pub fn create_game(
         tracks_turn_discards: false,
         tracks_reveals: false,
         offer_filter: 0,
+        human_offer_filter: 0,
         idle_skills_hidden: true,
         has_stat_auras: false,
         has_action_preventer: false,
@@ -1065,6 +1093,8 @@ pub fn create_game(
         probe_depth: 0,
         in_simulation: false,
         in_net: false,
+        marking: false,
+        hidden_read: false,
         answer_forced: false,
         heroes_defeated_this_round: Vec::new(),
         markers: [None; 3],
@@ -1359,4 +1389,12 @@ pub fn digest(game: &Game, st: &State) -> Value {
             .map(|(l, z)| (l.id.clone(), json!(game.board.zones[*z as usize].id))).collect::<serde_json::Map<_, _>>(),
         "tie": st.tie_breaker.name(),
     })
+}
+
+/// The bit mask of these seats (bit `h` is hero `h`; a seat past 15 is left out).
+fn seat_mask(seats: impl IntoIterator<Item = u8>) -> u16 {
+    seats
+        .into_iter()
+        .filter_map(|h| 1u16.checked_shl(u32::from(h)))
+        .fold(0, |mask, bit| mask | bit)
 }
