@@ -419,6 +419,7 @@ impl HeroEffects for Silverarrow {
                 Step::FastTravelSequence {
                     unit: play.hero,
                     require_zone_change: true,
+                    is_movement_action: false,
                 }
                 .into(),
             ],
@@ -441,6 +442,7 @@ impl HeroEffects for Silverarrow {
                     Step::FastTravelSequence {
                         unit: play.hero,
                         require_zone_change: false,
+                        is_movement_action: false,
                     }
                     .into(),
                     create_effect_step(play.card, effect),

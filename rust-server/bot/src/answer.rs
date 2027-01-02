@@ -1229,6 +1229,7 @@ fn fast_travel_destinations(game: &Game, st: &State, unit: EntityId) -> Vec<Tile
     let bound = Filter::FastTravelDestination {
         unit: Some(unit),
         require_zone_change: false,
+        is_movement_action: true,
     }
     .bind(game, st);
     let Some(tiles) = bound.tiles(game) else {

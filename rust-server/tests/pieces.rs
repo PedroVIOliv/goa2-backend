@@ -940,7 +940,7 @@ fn delayed_trigger_of_the_turn_defers_the_turn_advance() {
 }
 
 /// PETRIFY (Turn into Statues): next turn, the enemy hero in the radius counts as terrain
-/// and cannot move or travel. The recorded games create the effect without consulting the terrain
+/// and cannot move, nor travel in place of a move. The recorded games create the effect without consulting the terrain
 /// (no ported filter reads `is_terrain_hex`).
 #[test]
 fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
@@ -950,7 +950,7 @@ fn petrify_turns_enemy_heroes_in_radius_into_terrain_that_cannot_move() {
     let statues = ActiveEffect {
         source: me,
         is_active: true,
-        restrictions: [Action::Movement, Action::FastTravel].into(),
+        restrictions: [Action::Movement].into(),
         ..ActiveEffect::new(
             EffectType::Petrify,
             EffectScope {

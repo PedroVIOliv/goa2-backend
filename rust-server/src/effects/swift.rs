@@ -288,6 +288,7 @@ fn end_of_turn_jump(play: &Play, radius: i32, fast_travel: bool) -> Vec<Frame> {
             Step::FastTravelSequence {
                 unit: play.hero,
                 require_zone_change: false,
+                is_movement_action: false,
             }
             .into(),
         );

@@ -664,6 +664,7 @@ pub fn perform_primary_action(
                     Action::FastTravel => Step::FastTravelSequence {
                         unit: h,
                         require_zone_change: false,
+                        is_movement_action: true,
                     },
                     _ => Step::Clear { hero: h },
                 };
@@ -1088,6 +1089,7 @@ fn secondary_steps(
                 Step::FastTravelSequence {
                     unit: hero,
                     require_zone_change: false,
+                    is_movement_action: true,
                 }
                 .into(),
             ]

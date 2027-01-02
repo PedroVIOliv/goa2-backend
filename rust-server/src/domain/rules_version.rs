@@ -33,6 +33,8 @@ pub const TOKENS_BLOCK_HERO_RESPAWN: u8 = 11;
 /// A card in its owner's hand starts no effect; end-of-turn discards are no longer "discarded this
 /// turn" once the next turn's cards are revealed; a card swapped into the discard was discarded.
 pub const CARD_LOCATION_RULES: u8 = 12;
+/// A ban on movement actions (Xargatha's petrify) does not stop the fast travel that a card's text grants.
+pub const CARD_TEXT_FAST_TRAVEL: u8 = 13;
 
 /// `CURRENT_RULES_VERSION`: what a new game is created under.
-pub const CURRENT: u8 = CARD_LOCATION_RULES;
+pub const CURRENT: u8 = CARD_TEXT_FAST_TRAVEL;

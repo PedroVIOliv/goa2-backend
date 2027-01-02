@@ -84,6 +84,7 @@ pub enum Filter {
     FastTravelDestination {
         unit: Option<EntityId>,
         require_zone_change: bool,
+        is_movement_action: bool,
     },
     /// `TeamFilter` (`filters_units.py`).
     Team {
@@ -504,6 +505,7 @@ impl Filter {
             Filter::FastTravelDestination {
                 unit,
                 require_zone_change,
+                is_movement_action,
             } => {
                 let uid = unit.or_else(|| actor_entity(st));
                 let origin = uid.and_then(|u| {
@@ -513,7 +515,7 @@ impl Filter {
                     else {
                         not_ported!("fast travel of a non-hero");
                     };
-                    if !rules::can_fast_travel(game, st, u) {
+                    if !rules::can_fast_travel(game, st, u, *is_movement_action) {
                         return None;
                     }
                     let t = st.pos[u as usize]?;
