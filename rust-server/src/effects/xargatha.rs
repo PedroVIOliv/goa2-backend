@@ -205,7 +205,7 @@ fn adjacent_retrieve(mut filters: Vec<Filter>, count: Key, has: Key) -> Vec<Fram
 /// radius count as terrain and cannot move.
 fn petrify(play: &Play, stats: CardStats) -> Vec<Frame> {
     let effect = ActiveEffect {
-        restrictions: [Action::Movement, Action::FastTravel].into(),
+        restrictions: [Action::Movement].into(),
         is_active: true,
         ..ActiveEffect::new(
             EffectType::Petrify,

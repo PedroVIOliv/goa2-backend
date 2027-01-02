@@ -288,8 +288,8 @@ The replays and the networks these commands name live in the lab, not in this re
 
 ### Rules version and old logs
 
-The server plays production's rules, version 12, and a new game's log says so in its header
-(`rules_version`). A game keeps the version it was made under (0 to 12). A newer one is refused with a
+The server plays production's rules, version 13, and a new game's log says so in its header
+(`rules_version`). A game keeps the version it was made under (0 to 13). A newer one is refused with a
 clean error (`ReplayError::Rules`), and the game it belongs to is not loaded. Logs written by the
 earlier build of this server, whose own version 12 (the fork's rules) is not production's, are migrated
 once with `migrate_log`, which never writes over its input and puts, where production asks a question

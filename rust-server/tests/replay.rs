@@ -233,7 +233,8 @@ fn headers_that_are_unusable_say_why() {
             .rules_version,
         0
     );
-    for version in 0..=12 {
+    let current = goa2::engine::replay::RULES_VERSION;
+    for version in 0..=current {
         let line = base(&format!(r#","rules_version":{version}"#));
         let replayed = build(
             &Setup::parse(&line).unwrap(),
@@ -242,15 +243,16 @@ fn headers_that_are_unusable_say_why() {
             OPTIONS,
             0,
         );
-        assert_eq!(replayed.unwrap().game.rules_version, version);
+        assert_eq!(u32::from(replayed.unwrap().game.rules_version), version);
     }
     // A version above the current one: refused, with the version in the text.
-    let newer = Setup::parse(&base(r#","rules_version":13"#)).unwrap();
+    let next = current + 1;
+    let newer = Setup::parse(&base(&format!(r#","rules_version":{next}"#))).unwrap();
     let r = build(&newer, board(), &catalog(), OPTIONS, 0)
         .err()
         .unwrap();
-    assert_eq!(r, ReplayError::Rules(13));
-    assert!(r.to_string().contains("rules version 13"));
+    assert_eq!(r, ReplayError::Rules(next));
+    assert!(r.to_string().contains(&format!("rules version {next}")));
     // A new game is created under the current version.
     let (game, _) = goa2::domain::state::create_game(
         board(),
@@ -261,10 +263,7 @@ fn headers_that_are_unusable_say_why() {
         7,
     )
     .unwrap();
-    assert_eq!(
-        u32::from(game.rules_version),
-        goa2::engine::replay::RULES_VERSION
-    );
+    assert_eq!(u32::from(game.rules_version), current);
     // Clock: a header with a valid `time_control` is redone (the clock lives on the server); one
     // that does not validate is an unusable header.
     let timed = Setup::parse(&base(

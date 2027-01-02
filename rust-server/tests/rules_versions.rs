@@ -461,3 +461,77 @@ fn old_reign_of_winter_reads_the_last_combat_and_the_last_defeated_minion() {
     st.ctx.remove(Key::LastDefeatedMinionId);
     assert!(!offered(&st));
 }
+
+// ---- gate 13: CARD_TEXT_FAST_TRAVEL -----------------------------------------------------------------------
+
+/// The step that the card's text grants, its end-of-turn part included.
+fn card_text_travel(g: &Game, st: &State, effect_id: &str) -> Step {
+    let mut steps = Vec::new();
+    for step in steps_of(g, st, 0, effect_id) {
+        if let Step::CreateEffect(create) = &step {
+            steps.extend(create.effect.finishing_steps.iter().map(|f| f.step.clone()));
+        }
+        steps.push(step);
+    }
+    { steps.into_iter() }
+        .find(|s| matches!(s, Step::FastTravelSequence { .. }))
+        .unwrap()
+}
+
+/// Turn into Statues: "cannot perform movement actions". From version 13 on it does not stop the fast travel of
+/// Trailblazer, Shoot and Scoot and Mobile Scout; fast travel in place of a movement stays forbidden, and a card
+/// that says "cannot fast travel" stops both.
+#[test]
+fn a_petrified_hero_fast_travels_by_card_text_only_from_version_13() {
+    for (hero, card) in [
+        ("Silverarrow", "trailblazer"),
+        ("Silverarrow", "shoot_and_scoot"),
+        ("Swift", "mobile_scout"),
+    ] {
+        for (version, ban, travels) in [
+            (12, Action::Movement, false),
+            (13, Action::Movement, true),
+            (13, Action::FastTravel, false),
+        ] {
+            let (g, mut st) = game(&[hero], &["Xargatha"], version);
+            let (me, xargatha) = (st.hero_entity(0), st.hero_entity(1));
+            // Within the 4 spaces of the radius and out of the traveller's zone, which stays safe.
+            let here = st.pos[me as usize].unwrap();
+            let (from, zone) = (g.board.tile(here).hex, g.board.tile(here).zone);
+            let near = { g.board.tiles_within(from, 4).unwrap().into_iter() }
+                .find(|&t| {
+                    let tile = g.board.tile(t);
+                    tile.zone != zone && !tile.terrain && st.occupant[t as usize].is_none()
+                })
+                .unwrap();
+            st.place(xargatha, near);
+            st.current_actor = Some(xargatha);
+            let statues = steps_of(&g, &st, 1, "turn_into_statues");
+            run(&g, &mut st, statues);
+            let banned = &st.active_effects[0].restrictions;
+            assert!(banned.contains(&Action::Movement) && !banned.contains(&Action::FastTravel));
+            st.active_effects[0].restrictions = [ban].into();
+            st.turn += 1;
+            st.current_actor = Some(me);
+            assert!(!rules::can_perform_action(
+                &g,
+                &st,
+                me,
+                Action::FastTravel,
+                None
+            ));
+
+            let travel = card_text_travel(&g, &st, card);
+            st.stack.push(travel.into());
+            process_stack(&g, &mut st);
+            let request = st.request.clone();
+            assert_eq!(request.is_some(), travels, "{card}, version {version}");
+            if let Some(request) = request {
+                let to = request.options[0];
+                st.stack.last_mut().unwrap().base.pending = Some(to);
+                process_stack(&g, &mut st);
+                assert_ne!(st.pos[me as usize], Some(here), "{card} travels");
+            }
+        }
+    }
+}

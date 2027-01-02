@@ -334,6 +334,17 @@ pub fn can_perform_action(
         Action::Clear => &[Action::Attack, Action::Clear],
         _ => std::slice::from_ref(&action),
     };
+    can_perform_all(game, st, actor, required, card)
+}
+
+/// `can_perform_action` with the actions that must be allowed already listed.
+fn can_perform_all(
+    game: &Game,
+    st: &State,
+    actor: EntityId,
+    required: &[Action],
+    card: Option<CardId>,
+) -> bool {
     let color = card.and_then(|c| {
         if st.cards[c as usize].facedown {
             None
@@ -503,12 +514,19 @@ fn pieces_have_safe_zone(game: &Game, st: &State, h: u8) -> bool {
 
 /// `ValidationService.can_fast_travel`. The ported callers do not stamp `source_card_id`,
 /// so the card is the one from the context (`current_card_id`).
-pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId) -> bool {
+///
+/// A fast travel in place of a movement needs both allowed. One granted by a card's text
+/// (`is_movement_action` false) is not a movement action: only what names fast travel stops it.
+pub fn can_fast_travel(game: &Game, st: &State, unit: EntityId, is_movement_action: bool) -> bool {
     let card = match st.ctx.some(Key::CurrentCardId) {
         Some(Val::Card(c)) => Some(*c),
         _ => None,
     };
-    can_perform_action(game, st, unit, Action::FastTravel, card)
+    if is_movement_action || !game.rules_since(crate::domain::rules_version::CARD_TEXT_FAST_TRAVEL)
+    {
+        return can_perform_action(game, st, unit, Action::FastTravel, card);
+    }
+    can_perform_all(game, st, unit, &[Action::FastTravel], card)
 }
 
 /// `ValidationService.can_move` (`validation_movement.py`): prohibition of the movement action and

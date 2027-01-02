@@ -167,15 +167,17 @@ pub enum Step {
         victim: EntityId,
     },
     /// `FastTravelSequenceStep`. `require_zone_change`: the destination must be in another zone
-    /// ("travel to an adjacent zone").
+    /// ("travel to an adjacent zone"). `is_movement_action`: false when a card's text grants it.
     FastTravelSequence {
         unit: u8,
         require_zone_change: bool,
+        is_movement_action: bool,
     },
     FastTravelUnit {
         unit: EntityId,
         destination_key: Key,
         require_zone_change: bool,
+        is_movement_action: bool,
     },
     /// The clear actions (`_clear_steps`).
     Clear {
@@ -909,10 +911,12 @@ impl Step {
             Step::FastTravelSequence {
                 unit,
                 require_zone_change,
+                is_movement_action,
             } => {
-                let (actor, require_zone_change) =
-                    (st.board_actor(st.hero_entity(*unit)), *require_zone_change);
-                if !rules::can_fast_travel(game, st, actor) {
+                let actor = st.board_actor(st.hero_entity(*unit));
+                let (require_zone_change, is_movement_action) =
+                    (*require_zone_change, *is_movement_action);
+                if !rules::can_fast_travel(game, st, actor, is_movement_action) {
                     return StepResult::done();
                 }
                 let unit_step = Frame {
@@ -924,6 +928,7 @@ impl Step {
                         unit: actor,
                         destination_key: Key::TargetHex,
                         require_zone_change,
+                        is_movement_action,
                     },
                 };
                 if st.ctx.get(Key::TargetHex).is_some_and(Val::truthy) {
@@ -935,6 +940,7 @@ impl Step {
                     vec![Filter::FastTravelDestination {
                         unit: Some(actor),
                         require_zone_change,
+                        is_movement_action,
                     }],
                 );
                 StepResult::then(vec![
@@ -952,6 +958,7 @@ impl Step {
                 unit,
                 destination_key,
                 require_zone_change,
+                is_movement_action,
             } => {
                 let Some(Val::Hex(dest)) = st.ctx.get(*destination_key).cloned() else {
                     return StepResult::done();
@@ -962,6 +969,7 @@ impl Step {
                 let bound = Filter::FastTravelDestination {
                     unit: Some(*unit),
                     require_zone_change: *require_zone_change,
+                    is_movement_action: *is_movement_action,
                 }
                 .bind(game, st);
                 if !bound.check(game, st, Cand::Tile(t)) {
