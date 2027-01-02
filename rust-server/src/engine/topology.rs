@@ -89,10 +89,7 @@ fn are_connected_slow(
         ) {
             return true;
         }
-        if ids
-            .iter()
-            .any(|&u| active::unit_ignores_effect_due_to_immunity(game, st, e, u))
-        {
+        if ids.iter().any(|&u| ignores(game, st, e, u)) {
             return true;
         }
         match e.effect_type {
@@ -100,6 +97,36 @@ fn are_connected_slow(
             _ => check_isolation(game, st, origin, target, e),
         }
     })
+}
+
+thread_local! {
+    /// The topology effects that a unit is being asked whether it ignores right now, on this thread
+    /// (the question is a call stack inside a single game, so nothing gets mixed up).
+    static ASKING: std::cell::RefCell<Vec<(usize, EntityId)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `_ignored_for_units`, for one unit: is `u` immune to the topology effect `e`? Immunity can itself
+/// depend on connectivity (the reach of Emmitt's Future Proof), which asks this again for the same unit.
+/// The nested question is answered with "the effect applies": a unit ignores the effect only if its
+/// immunity holds with the effect in place. Without this the stack overflows, and the server with it.
+fn ignores(game: &Game, st: &State, e: &ActiveEffect, u: EntityId) -> bool {
+    let question = (std::ptr::from_ref(e) as usize, u);
+    if ASKING.with_borrow(|asking| asking.contains(&question)) {
+        return false;
+    }
+    ASKING.with_borrow_mut(|asking| asking.push(question));
+    let _answered = Answered;
+    active::unit_ignores_effect_due_to_immunity(game, st, e, u)
+}
+
+/// Takes the last question off `ASKING` when dropped, a panic included: the server goes on after one.
+struct Answered;
+
+impl Drop for Answered {
+    fn drop(&mut self) {
+        ASKING.with_borrow_mut(|asking| asking.pop());
+    }
 }
 
 /// `are_connected` without units: the public topology that the bot puts in the network
