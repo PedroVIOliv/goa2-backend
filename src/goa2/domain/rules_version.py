@@ -17,5 +17,6 @@ ROLLING_STONE_SKIPS_DENIED_SPACES = 9  # Rolling Stone's budget skips spaces tha
 SHARED_ACTION_LIFECYCLE = 10  # forced moves and hand-built repeats are full actions
 TOKENS_BLOCK_HERO_RESPAWN = 11  # a token blocks hero respawn; only minions clear it
 CARD_LOCATION_RULES = 12  # a card in hand starts no effect; only this turn's discards come back
+CARD_TEXT_FAST_TRAVEL = 13  # a ban on movement actions does not stop a card's own fast travel
 
-CURRENT_RULES_VERSION = CARD_LOCATION_RULES
+CURRENT_RULES_VERSION = CARD_TEXT_FAST_TRAVEL

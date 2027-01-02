@@ -829,6 +829,7 @@ No parameters.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `unit_id` | `str \| None` | `None` | Unit doing the travel |
+| `is_movement_action` | `bool` | `True` | `False` when a card's text grants the travel (same field on `FastTravelSequenceStep`): only a ban that names Fast Travel stops it |
 
 ---
 

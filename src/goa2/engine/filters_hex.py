@@ -725,6 +725,7 @@ class FastTravelDestinationFilter(FilterCondition):
     unit_id: str | None = None
     require_zone_change: bool = False
     source_card_id: str | None = None
+    is_movement_action: bool = True
 
     def apply(self, candidate: Any, state: GameState, context: dict) -> bool:
         if not isinstance(candidate, Hex):
@@ -736,7 +737,11 @@ class FastTravelDestinationFilter(FilterCondition):
 
         # Check validation first
         if not state.validator.can_fast_travel(
-            state, str(uid), context, source_card_id=self.source_card_id
+            state,
+            str(uid),
+            context,
+            source_card_id=self.source_card_id,
+            is_movement_action=self.is_movement_action,
         ).allowed:
             return False
 

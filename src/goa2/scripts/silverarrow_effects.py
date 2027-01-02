@@ -643,7 +643,9 @@ class ShootAndScootEffect(CardEffect):
                 target_filters=[RangeFilter(min_range=r, max_range=r)],
             ),
             # "to an adjacent zone" — the current zone is not adjacent to itself.
-            FastTravelSequenceStep(unit_id=str(hero.id), require_zone_change=True),
+            FastTravelSequenceStep(
+                unit_id=str(hero.id), require_zone_change=True, is_movement_action=False
+            ),
         ]
 
 
@@ -664,7 +666,7 @@ class TrailblazerEffect(CardEffect):
         self, state: GameState, hero: Hero, card: Card, stats: CardStats
     ) -> list[GameStep]:
         return [
-            FastTravelSequenceStep(unit_id=str(hero.id)),
+            FastTravelSequenceStep(unit_id=str(hero.id), is_movement_action=False),
             CreateEffectStep(
                 effect_type=EffectType.MOVEMENT_AURA_ZONE,
                 scope=EffectScope(
