@@ -23,6 +23,7 @@ from goa2.domain.models import (
     TeamColor,
 )
 from goa2.domain.models.effect import ActiveEffect, AffectsFilter, EffectScope, Shape
+from goa2.domain.rules_version import CARD_TEXT_FAST_TRAVEL
 from goa2.domain.state import GameState
 from goa2.engine.effects import CardEffectRegistry
 from goa2.engine.filters import (
@@ -285,7 +286,14 @@ class TestShootAndScoot:
         # Audit §5.1: "adjacent zone" excludes Silverarrow's current zone.
         assert scoot.require_zone_change is True
 
-    def test_movement_prevention_blocks_card_text_fast_travel(self, silver_state):
+    @pytest.mark.parametrize(
+        ("rules_version", "travels"),
+        [(CARD_TEXT_FAST_TRAVEL, True), (CARD_TEXT_FAST_TRAVEL - 1, False)],
+    )
+    def test_movement_prevention_spares_card_text_fast_travel(
+        self, silver_state, rules_version, travels
+    ):
+        silver_state.rules_version = rules_version
         blocker = Hero(id="enemy", name="Enemy", team=TeamColor.BLUE, deck=[])
         silver_state.teams[TeamColor.BLUE].heroes.append(blocker)
         silver_state.place_entity("enemy", Hex(q=5, r=0, s=-5))
@@ -310,4 +318,4 @@ class TestShootAndScoot:
         assert scoot.source_card_id == "shoot_and_scoot"
         result = scoot.resolve(silver_state, {})
 
-        assert result.new_steps == []
+        assert bool(result.new_steps) is travels

@@ -16,6 +16,7 @@ from goa2.domain.hex import Hex
 from goa2.domain.models import ActionType, DurationType, EffectType, Hero, Team, TeamColor
 from goa2.domain.models.effect import ActiveEffect, AffectsFilter, EffectScope, Shape
 from goa2.domain.models.enums import PassiveTrigger
+from goa2.domain.rules_version import CARD_TEXT_FAST_TRAVEL
 from goa2.domain.state import GameState
 from goa2.engine.effects import CardEffectRegistry
 from goa2.engine.filters import (
@@ -140,7 +141,14 @@ class TestTrailblazer:
         assert created.source_card_id == "trailblazer"
         assert created.grants_pass_through_obstacles is True
 
-    def test_movement_prevention_blocks_card_text_fast_travel_but_not_aura(self, silver_state):
+    @pytest.mark.parametrize(
+        ("rules_version", "offered"),
+        [(CARD_TEXT_FAST_TRAVEL, True), (CARD_TEXT_FAST_TRAVEL - 1, False)],
+    )
+    def test_movement_prevention_spares_card_text_fast_travel_and_aura(
+        self, silver_state, rules_version, offered
+    ):
+        silver_state.rules_version = rules_version
         effect = CardEffectRegistry.get("trailblazer")
         hero = silver_state.get_hero("hero_silverarrow")
         card = _card_by_id("trailblazer")
@@ -148,10 +156,11 @@ class TestTrailblazer:
 
         steps = effect.get_steps(silver_state, hero, card)
         assert steps[0].source_card_id == "trailblazer"
+        assert bool(steps[0].resolve(silver_state, {}).new_steps) is offered
         push_steps(silver_state, steps)
         result = process_stack(silver_state)
 
-        assert result.input_request is None
+        assert result.input_request is None  # an enemy in the zone: nowhere to go
         assert any(
             active.effect_type == EffectType.MOVEMENT_AURA_ZONE
             for active in silver_state.active_effects

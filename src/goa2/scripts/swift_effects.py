@@ -482,7 +482,7 @@ def _end_of_turn_jump_steps(hero: Hero, radius: int, fast_travel: bool) -> list[
     if fast_travel:
         # "You may then fast travel, if able." FastTravelSequenceStep validates
         # ability and is skippable, matching the optional "you may".
-        steps.append(FastTravelSequenceStep(unit_id=str(hero.id)))
+        steps.append(FastTravelSequenceStep(unit_id=str(hero.id), is_movement_action=False))
     return steps
 
 

@@ -5,8 +5,13 @@ Card text: "Next turn: Enemy heroes in radius count as both heroes and terrain,
 and cannot perform movement actions. (If you move, the radius 'moves' with you.)"
 """
 
-# Register xargatha effects
+import pytest
+
+# Register the effects
+import goa2.scripts.silverarrow_effects
+import goa2.scripts.swift_effects
 import goa2.scripts.xargatha_effects  # noqa: F401
+from goa2.data.heroes.registry import HeroRegistry
 from goa2.domain.board import Board, Zone
 from goa2.domain.hex import Hex
 from goa2.domain.models import (
@@ -26,6 +31,7 @@ from goa2.domain.models.effect import (
     EffectType,
     Shape,
 )
+from goa2.domain.rules_version import CARD_TEXT_FAST_TRAVEL
 from goa2.domain.state import GameState
 from goa2.domain.tile import Tile
 from goa2.engine.effects import CardEffectRegistry
@@ -186,7 +192,7 @@ def test_is_terrain_hex_with_petrify():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -213,7 +219,7 @@ def test_is_terrain_hex_out_of_scope():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -240,7 +246,7 @@ def test_terrain_filter_respects_petrify():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -276,7 +282,7 @@ def test_movement_prevention():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -304,7 +310,7 @@ def test_fast_travel_prevention():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -318,7 +324,8 @@ def test_fast_travel_prevention():
     assert "action" in result.reason.lower()
 
 
-def test_stone_gaze_removes_movement_and_fast_travel_action_choices():
+@pytest.mark.parametrize("rules_version", [CARD_TEXT_FAST_TRAVEL, CARD_TEXT_FAST_TRAVEL - 1])
+def test_stone_gaze_removes_movement_and_fast_travel_action_choices(rules_version):
     """Stone Gaze blocks both movement-like card actions once active."""
     baseline = _make_petrify_state()
     _make_fast_travel_available_for_enemy_1(baseline)
@@ -330,6 +337,7 @@ def test_stone_gaze_removes_movement_and_fast_travel_action_choices():
     assert ActionType.FAST_TRAVEL.name in baseline_options
 
     state = _make_petrify_state()
+    state.rules_version = rules_version
     _make_fast_travel_available_for_enemy_1(state)
     state.current_actor_id = "hero_xargatha"
     xargatha = state.get_hero("hero_xargatha")
@@ -341,7 +349,7 @@ def test_stone_gaze_removes_movement_and_fast_travel_action_choices():
     assert process_stack(state).input_request is None
 
     petrify = state.active_effects[-1]
-    assert set(petrify.restrictions) == {ActionType.MOVEMENT, ActionType.FAST_TRAVEL}
+    assert petrify.restrictions == [ActionType.MOVEMENT]
 
     state.turn = 2
     state.get_hero("hero_enemy_1").current_turn_card = make_movement_card()
@@ -353,9 +361,11 @@ def test_stone_gaze_removes_movement_and_fast_travel_action_choices():
     assert ActionType.HOLD.name in options
 
 
-def test_stone_gaze_blocks_prefilled_fast_travel_sequence():
+@pytest.mark.parametrize("rules_version", [CARD_TEXT_FAST_TRAVEL, CARD_TEXT_FAST_TRAVEL - 1])
+def test_stone_gaze_blocks_prefilled_fast_travel_sequence(rules_version):
     """A preselected FastTravelSequenceStep cannot bypass Stone Gaze."""
     state = _make_petrify_state()
+    state.rules_version = rules_version
     _make_fast_travel_available_for_enemy_1(state)
     start_hex = Hex(q=0, r=2, s=-2)
     destination_hex = Hex(q=1, r=2, s=-3)
@@ -370,7 +380,7 @@ def test_stone_gaze_blocks_prefilled_fast_travel_sequence():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -384,6 +394,84 @@ def test_stone_gaze_blocks_prefilled_fast_travel_sequence():
     push_steps(state, [FastTravelSequenceStep(unit_id="hero_enemy_1")])
     assert process_stack(state).input_request is None
     assert state.entity_locations["hero_enemy_1"] == start_hex
+
+
+# =============================================================================
+# Fast travel granted by a card's text is not a movement action (issue #94)
+# =============================================================================
+
+
+def _card_text_travel(state: GameState, hero_name: str, card_id: str) -> FastTravelSequenceStep:
+    """The fast travel step the real card builds for hero_enemy_1."""
+    card = next(c for c in HeroRegistry.get(hero_name).deck if c.id == card_id)
+    hero = state.get_hero("hero_enemy_1")
+    steps = CardEffectRegistry.get(card_id).get_steps(state, hero, card)
+    steps += [inner for step in steps for inner in getattr(step, "finishing_steps", [])]
+    return next(step for step in steps if isinstance(step, FastTravelSequenceStep))
+
+
+def _petrified_traveller(rules_version: int) -> GameState:
+    """hero_enemy_1 under the real Stone Gaze, next to a second safe zone."""
+    state = _make_petrify_state()
+    here = {Hex(q=0, r=2, s=-2), Hex(q=1, r=2, s=-3)}
+    there = {Hex(q=2, r=2, s=-4), Hex(q=3, r=2, s=-5)}
+    state.board.zones = {
+        "here": Zone(id="here", hexes=here, neighbors=["there"]),
+        "there": Zone(id="there", hexes=there, neighbors=["here"]),
+    }
+    state.board.populate_tiles_from_zones()
+    state.rules_version = rules_version
+
+    xargatha = state.get_hero("hero_xargatha")
+    stone_gaze = make_stone_gaze_card()
+    stats = compute_card_stats(state, xargatha.id, stone_gaze)
+    push_steps(
+        state,
+        CardEffectRegistry.get("stone_gaze").build_steps(state, xargatha, stone_gaze, stats),
+    )
+    assert process_stack(state).input_request is None
+    state.turn = 2
+    state.current_actor_id = "hero_enemy_1"
+    return state
+
+
+CARD_TEXT_TRAVELS = [
+    ("Silverarrow", "trailblazer"),
+    ("Silverarrow", "shoot_and_scoot"),
+    ("Swift", "mobile_scout"),
+]
+
+
+@pytest.mark.effect_flow
+@pytest.mark.parametrize(("hero_name", "card_id"), CARD_TEXT_TRAVELS)
+@pytest.mark.parametrize(
+    ("rules_version", "travels"),
+    [(CARD_TEXT_FAST_TRAVEL, True), (CARD_TEXT_FAST_TRAVEL - 1, False)],
+)
+def test_petrified_hero_may_fast_travel_by_card_text(hero_name, card_id, rules_version, travels):
+    destination = Hex(q=2, r=2, s=-4)
+    state = _petrified_traveller(rules_version)
+    push_steps(state, [_card_text_travel(state, hero_name, card_id)])
+
+    request = process_stack(state).input_request
+
+    assert (request is not None) is travels
+    if travels:
+        state.execution_stack[-1].pending_input = {"selection": destination.model_dump()}
+        assert process_stack(state).input_request is None
+        assert state.entity_locations["hero_enemy_1"] == destination
+
+
+@pytest.mark.effect_flow
+@pytest.mark.parametrize(("hero_name", "card_id"), CARD_TEXT_TRAVELS)
+def test_a_ban_that_names_fast_travel_still_stops_card_text(hero_name, card_id):
+    """E.g. Grasping Roots: "cannot fast travel, or move more than 1 space"."""
+    state = _petrified_traveller(CARD_TEXT_FAST_TRAVEL)
+    state.active_effects[-1].restrictions = [ActionType.FAST_TRAVEL]
+    push_steps(state, [_card_text_travel(state, hero_name, card_id)])
+
+    assert process_stack(state).input_request is None
+    assert state.entity_locations["hero_enemy_1"] == Hex(q=0, r=2, s=-2)
 
 
 def test_next_turn_timing():
@@ -400,7 +488,7 @@ def test_next_turn_timing():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -460,7 +548,7 @@ def test_stone_gaze_moves_with_caster():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,
@@ -503,7 +591,7 @@ def test_friendly_hero_not_petrified():
             origin_id="hero_xargatha",
             affects=AffectsFilter.ENEMY_HEROES,
         ),
-        restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+        restrictions=[ActionType.MOVEMENT],
         duration=DurationType.NEXT_TURN,
         created_at_turn=1,
         created_at_round=1,

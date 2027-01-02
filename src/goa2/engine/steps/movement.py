@@ -509,6 +509,7 @@ class FastTravelUnitStep(GameStep):
     target_hex_arg: Hex | None = None
     require_zone_change: bool = False
     source_card_id: str | None = None
+    is_movement_action: bool = True
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         if self.should_skip(context):
@@ -528,6 +529,7 @@ class FastTravelUnitStep(GameStep):
             unit_id=str(actor_id),
             require_zone_change=self.require_zone_change,
             source_card_id=self.source_card_id,
+            is_movement_action=self.is_movement_action,
         )
         if not destination_filter.apply(destination_hex, state, context):
             logger.debug("   [BLOCKED] FastTravelUnitStep: destination is no longer legal.")
@@ -560,6 +562,9 @@ class FastTravelSequenceStep(GameStep):
     # Stamped by effects.bind_effect_cards for card-text Fast Travel. This lets
     # action-prevention exceptions inspect the card that granted the travel.
     source_card_id: str | None = None
+    # False when a card's text grants the travel: "cannot perform movement
+    # actions" (Xargatha's petrify) does not stop it.
+    is_movement_action: bool = True
 
     def resolve(self, state: GameState, context: dict[str, Any]) -> StepResult:
         from goa2.engine.steps.selection import SelectStep
@@ -574,6 +579,7 @@ class FastTravelSequenceStep(GameStep):
             str(actor_id),
             context,
             source_card_id=self.source_card_id,
+            is_movement_action=self.is_movement_action,
         )
         if not travel_validation.allowed:
             logger.debug(f"   [BLOCKED] FastTravelSequenceStep: {travel_validation.reason}")
@@ -588,6 +594,7 @@ class FastTravelSequenceStep(GameStep):
                         destination_key=self.destination_key,
                         require_zone_change=self.require_zone_change,
                         source_card_id=self.source_card_id,
+                        is_movement_action=self.is_movement_action,
                         is_mandatory=False,
                     )
                 ],
@@ -609,6 +616,7 @@ class FastTravelSequenceStep(GameStep):
                             unit_id=actor_id,
                             require_zone_change=self.require_zone_change,
                             source_card_id=self.source_card_id,
+                            is_movement_action=self.is_movement_action,
                         )
                     ],
                     is_mandatory=False,
@@ -618,6 +626,7 @@ class FastTravelSequenceStep(GameStep):
                     destination_key=self.destination_key,
                     require_zone_change=self.require_zone_change,
                     source_card_id=self.source_card_id,
+                    is_movement_action=self.is_movement_action,
                     is_mandatory=False,
                 ),
             ],

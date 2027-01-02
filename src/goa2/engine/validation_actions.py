@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from goa2.domain.models import Card
 from goa2.domain.models.effect import ActiveEffect, EffectType
 from goa2.domain.models.enums import ActionType, CardColor
+from goa2.domain.rules_version import CARD_TEXT_FAST_TRAVEL
 from goa2.domain.types import HeroID, UnitID
 from goa2.engine.validation_types import ValidationContext, ValidationResult
 
@@ -45,13 +46,18 @@ class ActionValidationMixin:
         actor_id: str,
         action_type: ActionType,
         context: dict[str, Any] | ValidationContext | None = None,
+        is_replacement: bool = True,
     ) -> ValidationResult:
         """
         Can actor perform this action type?
         Checks: PREVENT_MOVEMENT, PREVENT_ATTACK, PREVENT_SKILL, etc.
+
+        Fast Travel and Clear usually replace another action, which must be
+        allowed too. Pass is_replacement=False when a card's text grants them.
         """
         context = context or {}
-        required_action_types = (*_ACTION_PREREQUISITES.get(action_type, ()), action_type)
+        replaced = _ACTION_PREREQUISITES.get(action_type, ()) if is_replacement else ()
+        required_action_types = (*replaced, action_type)
 
         card_obj = context.get("card")
 
@@ -160,6 +166,7 @@ class ActionValidationMixin:
         unit_id: str,
         context: dict[str, Any] | None = None,
         source_card_id: str | None = None,
+        is_movement_action: bool = True,
     ) -> ValidationResult:
         """
         Can unit perform Fast Travel?
@@ -167,6 +174,9 @@ class ActionValidationMixin:
         Fast Travel replaces a Movement action, so the unit must be allowed to
         perform both Movement and Fast Travel. The latter remains a distinct
         action restriction for effects that name Fast Travel explicitly.
+
+        Fast Travel granted by a card's text (is_movement_action=False) is not a
+        movement action: only an effect that names Fast Travel stops it.
         """
         validation_context = dict(context or {})
         card_id = source_card_id or validation_context.get("current_card_id")
@@ -175,7 +185,13 @@ class ActionValidationMixin:
             if card is not None:
                 validation_context["card"] = card
 
-        return self.can_perform_action(state, unit_id, ActionType.FAST_TRAVEL, validation_context)
+        return self.can_perform_action(
+            state,
+            unit_id,
+            ActionType.FAST_TRAVEL,
+            validation_context,
+            is_replacement=is_movement_action or state.rules_version < CARD_TEXT_FAST_TRAVEL,
+        )
 
     def can_repeat_action(
         self,

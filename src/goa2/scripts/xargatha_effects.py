@@ -685,7 +685,7 @@ class TurnIntoStatuesEffect(CardEffect):
                     origin_id=hero.id,
                     affects=AffectsFilter.ENEMY_HEROES,
                 ),
-                restrictions=[ActionType.MOVEMENT, ActionType.FAST_TRAVEL],
+                restrictions=[ActionType.MOVEMENT],
                 is_active=True,
             ),
         ]
